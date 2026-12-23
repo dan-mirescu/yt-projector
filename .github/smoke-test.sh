@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Drives the installed app on an emulator. The clip is a plain MP4 rather than a YouTube video because
-# YouTube blocks data-centre addresses; everything after yt-dlp's extraction is the same.
+# Drives the installed app on an emulator. The part that must pass uses a plain MP4, because YouTube often
+# refuses data-centre addresses; the YouTube part only reports what happened.
 set -uo pipefail
 CLIP="https://raw.githubusercontent.com/mdn/learning-area/main/html/multimedia-and-embedding/video-and-audio-content/rabbit320.mp4"
-YOUTUBE="https://www.youtube.com/watch?v=jNQXAC9IVRw"
+YOUTUBE="https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 mkdir -p smoke
 
 shot() { adb exec-out screencap -p > "smoke/$1.png"; }
@@ -52,10 +52,23 @@ cmp smoke/relayed.mp4 direct.mp4 || { echo "Relayed video differs"; finish 1; }
 [ "$(curl -s -o /dev/null -w '%{http_code}' -r 100-199 "http://127.0.0.1:8080$URL")" = 206 ] || { echo "Ranges broken"; finish 1; }
 echo "Relayed video is identical ($(stat -c %s direct.mp4) bytes)"
 
-# Informational only: tells us what YouTube answers, if it answers a CI machine at all.
+# Informational only, see above.
 share "$YOUTUBE"; sleep 5
-end=$((SECONDS + 120))
+end=$((SECONDS + 150))
 while [ $SECONDS -lt $end ] && [ -z "$(ui)" ]; do sleep 1; done
 shot youtube
 echo "YouTube result:"; texts
+for _ in 1 2 3; do ui | grep -q "Play on TV" && break; adb shell input swipe 540 1200 540 800 200; done
+if tap "Play on TV"; then
+  sync() { curl -sSf -X POST -d "client=smoke&hls=1" http://127.0.0.1:8080/api/sync; }
+  sleep 1; sync; echo
+  URL=$(sync | python3 -c 'import json,sys; print(json.load(sys.stdin)["media"]["url"])')
+  if [[ "$URL" == *.m3u8 ]]; then
+    curl -sS -o playlist "http://127.0.0.1:8080$URL"; head -12 playlist
+    URL="${URL%/*}/$(grep -v '^#' playlist | head -1)"
+  fi
+  curl -sS -r 0-3000000 -o part -w 'Media: HTTP %{http_code}, %{size_download} bytes in %{time_total}s\n' "http://127.0.0.1:8080$URL"
+  file part
+  sleep 2; shot youtubeplaying
+fi
 finish 0

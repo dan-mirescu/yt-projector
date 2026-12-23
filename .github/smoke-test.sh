@@ -55,7 +55,9 @@ echo "Relayed video is identical ($(stat -c %s direct.mp4) bytes)"
 # Informational only, see above.
 share "$YOUTUBE"; sleep 5
 end=$((SECONDS + 150))
-while [ $SECONDS -lt $end ] && [ -z "$(ui)" ]; do sleep 1; done
+while [ $SECONDS -lt $end ]; do
+  screen=$(ui); [ -n "$screen" ] && ! grep -q "Reading video information" <<<"$screen" && break; sleep 1
+done
 shot youtube
 echo "YouTube result:"; texts
 for _ in 1 2 3; do ui | grep -q "Play on TV" && break; adb shell input swipe 540 1200 540 800 200; done

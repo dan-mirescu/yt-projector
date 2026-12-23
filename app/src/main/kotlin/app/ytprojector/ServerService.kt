@@ -20,8 +20,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** Keeps the web server alive while the phone is locked or another app is in front. */
@@ -51,7 +51,8 @@ class ServerService : Service() {
             this, NOTIFICATION, notification(app.controller.state.value), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
         )
         when (intent?.action) {
-            ACTION_TOGGLE -> app.controller.toggle()
+            ACTION_TOGGLE -> app.player.toggle()
+            ACTION_NEXT -> app.player.next()
             ACTION_QUIT -> {
                 stopSelf()
                 return START_NOT_STICKY
@@ -81,10 +82,12 @@ class ServerService : Service() {
         }
         // Refresh the notification and locks only when something they depend on changes.
         scope.launch {
-            app.controller.state.map { Triple(it.media?.id, it.playing, it.error) }.distinctUntilChanged().collect {
+            combine(app.controller.state, app.player.state) { p, list ->
+                listOf(p.media?.id, p.pending, p.playing, p.error, list.hasNext)
+            }.distinctUntilChanged().collect {
                 val state = app.controller.state.value
                 getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification(state))
-                if (state.media != null && state.playing) {
+                if (state.playing) { // also while the next video is being looked up
                     wakeLock.acquire(12 * 60 * 60 * 1000L)
                     wifiLock.acquire()
                 } else {
@@ -109,13 +112,22 @@ class ServerService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val builder = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_tv)
-            .setContentTitle(state.media?.request?.title ?: "Ready to play")
-            .setContentText(if (state.media == null) "The TV page is available" else if (state.playing) "Playing on TV" else "Paused")
+            .setContentTitle(state.media?.request?.title ?: state.pending?.title ?: "Ready to play")
+            .setContentText(when {
+                state.error != null -> state.error
+                state.pending != null -> "Loading…"
+                state.media == null -> "The TV page is available"
+                state.playing -> "Playing on TV"
+                else -> "Paused"
+            })
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
         if (state.media != null) {
             builder.addAction(if (state.playing) action(R.drawable.ic_pause, "Pause", ACTION_TOGGLE) else action(R.drawable.ic_play, "Play", ACTION_TOGGLE))
+        }
+        if (state.media != null || state.pending != null) {
+            if (app.player.state.value.hasNext) builder.addAction(action(R.drawable.ic_next, "Next", ACTION_NEXT))
         }
         return builder.addAction(action(R.drawable.ic_stop, "Turn off", ACTION_QUIT)).build()
     }
@@ -131,6 +143,7 @@ class ServerService : Service() {
         private const val CHANNEL = "server"
         private const val NOTIFICATION = 1
         private const val ACTION_TOGGLE = "toggle"
+        private const val ACTION_NEXT = "next"
         private const val ACTION_QUIT = "quit"
 
         fun start(context: Context) {

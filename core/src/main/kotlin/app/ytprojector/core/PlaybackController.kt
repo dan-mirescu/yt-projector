@@ -46,10 +46,15 @@ data class MediaRequest(
 
 class Media(val id: Long, val request: MediaRequest)
 
+/** The next video, while its stream is still being looked up. Compared by identity. */
+class Pending(val title: String, val thumbnailUrl: String?)
+
 data class PlayerState(
     /** Bumped whenever something the TV must act on changes. */
     val rev: Long = 0,
     val media: Media? = null,
+    /** Set instead of [media] between two videos. If [error] is also set, the lookup failed. */
+    val pending: Pending? = null,
     val playing: Boolean = false,
     val seekSeq: Long = 0,
     val seekTo: Double = 0.0,
@@ -107,10 +112,25 @@ class PlaybackController(private val now: () -> Long = { System.nanoTime() / 1_0
 
     fun load(request: MediaRequest) = change { it.withMedia(request, 0.0, null) }
 
+    /** Ends the current video and shows on both screens which one is coming. */
+    fun announce(pending: Pending) = change {
+        it.copy(
+            media = null, pending = pending, playing = true, position = 0.0, duration = 0.0, buffering = true,
+            ended = false, needsTvInput = false, error = null, notice = null,
+        )
+    }
+
+    /** Plays an announced video, unless the user has moved on to something else since. */
+    fun loadPending(pending: Pending, request: MediaRequest) = change { if (it.pending === pending) it.withMedia(request, 0.0, null) else it }
+
+    fun failPending(pending: Pending, message: String) = change {
+        if (it.pending === pending) it.copy(error = message, playing = false, buffering = false) else it
+    }
+
     private fun PlayerState.withMedia(request: MediaRequest, at: Double, notice: String?): PlayerState {
         proxyError = null
         return copy(
-            media = Media(nextMediaId++, request), playing = true, position = at, duration = request.durationSec,
+            media = Media(nextMediaId++, request), pending = null, playing = true, position = at, duration = request.durationSec,
             buffering = true, ended = false, needsTvInput = false, error = null, notice = notice,
         )
     }
@@ -131,9 +151,9 @@ class PlaybackController(private val now: () -> Long = { System.nanoTime() / 1_0
     fun seekBy(delta: Double) = change { if (it.media == null) it else it.seekedTo(it.position + delta) }
 
     fun stop() = change {
-        if (it.media == null) it
+        if (it.media == null && it.pending == null) it
         else it.copy(
-            media = null, playing = false, position = 0.0, duration = 0.0, buffering = false,
+            media = null, pending = null, playing = false, position = 0.0, duration = 0.0, buffering = false,
             ended = false, needsTvInput = false, error = null, notice = null,
         )
     }

@@ -12,9 +12,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -87,7 +87,8 @@ class YtDlp(private val context: Context) {
     }
 
     private suspend fun <T> exclusive(block: () -> T): T =
-        withContext(Dispatchers.IO) { mutex.withLock { block() } }
+        // Interruptible: cancelling (skipping to another video) kills yt-dlp instead of waiting for it.
+        mutex.withLock { runInterruptible(Dispatchers.IO) { block() } }
 
     private fun initialize() {
         if (_status.value.version != null) return

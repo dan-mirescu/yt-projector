@@ -13,6 +13,9 @@ browser that can play HTML5 video.
    on the same network; guest Wi-Fi often blocks devices from seeing each other.
 3. Paste a YouTube link and press **Load**, or use **Share → YT Projector** in the YouTube app.
 4. Choose a quality and press **Play on TV**. If the TV asks for it, press OK on its remote once.
+5. Or press **Enqueue** to add the video to the playlist. In the **Playlist** tab, tap a video to play it, drag `=` to
+   reorder, ✕ to remove. The next video starts by itself; ⏮ ⏭ in the player, or channel up/down on many TV remotes, skip.
+   "Play on TV" doesn't change the playlist: it continues after that video. The playlist is kept between app starts.
 
 ## When a video won't load
 

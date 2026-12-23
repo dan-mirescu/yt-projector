@@ -2,6 +2,7 @@
 # Drives the installed app on an emulator. The part that must pass uses a plain MP4, because YouTube often
 # refuses data-centre addresses; the YouTube part only reports what happened.
 set -uo pipefail
+CLIP2="https://raw.githubusercontent.com/mdn/learning-area/main/javascript/apis/video-audio/finished/video/sintel-short.mp4"
 CLIP="https://raw.githubusercontent.com/mdn/learning-area/main/html/multimedia-and-embedding/video-and-audio-content/rabbit320.mp4"
 YOUTUBE="https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 mkdir -p smoke
@@ -14,8 +15,8 @@ wait_for() { # text, seconds
   while [ $SECONDS -lt $end ]; do ui | grep -q "$1" && return 0; sleep 1; done
   echo "Timed out waiting for: $1"; return 1
 }
-tap() { # text
-  local b; b=$(ui | grep -oE "text=\"$1\"[^>]*bounds=\"\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]\"" | head -1 | grep -oE '\[[0-9,]+\]\[[0-9,]+\]' | tr -c '0-9\n' ' ')
+tap() { # text or description, as a regular expression
+  local b; b=$(ui | grep -oE "(text|content-desc)=\"$1\"[^>]*bounds=\"\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]\"" | head -1 | grep -oE '\[[0-9,]+\]\[[0-9,]+\]' | tr -c '0-9\n' ' ')
   [ -n "$b" ] || { echo "Can't find: $1"; return 1; }
   set -- $b; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
 }
@@ -29,13 +30,27 @@ adb forward tcp:8080 tcp:8080
 sleep 5; shot start
 curl -sSf --retry 10 --retry-delay 2 --retry-all-errors http://127.0.0.1:8080/ | grep -q "YT Projector" || { echo "No TV page"; finish 1; }
 
-share "$CLIP"
-# "Quality" may still be below the fold, so scroll while waiting.
-end=$((SECONDS + 180))
-until ui | grep -q "Play on TV"; do
-  [ $SECONDS -lt $end ] || { echo "Video never loaded"; finish 1; }
-  adb shell input swipe 540 1200 540 800 200
-done
+load() { # link, title
+  share "$1"; sleep 2
+  local end=$((SECONDS + 180)) screen
+  # The buttons may still be below the fold, so scroll while waiting.
+  until screen=$(ui); grep -q "Play on TV" <<<"$screen" && grep -q "text=\"$2\"" <<<"$screen"; do
+    [ $SECONDS -lt $end ] || { echo "Video never loaded: $2"; finish 1; }
+    adb shell input swipe 540 1200 540 800 200
+  done
+}
+sync() { curl -sSf -X POST -d "client=smoke&hls=1&$1" http://127.0.0.1:8080/api/sync; }
+playing() { sync "" | python3 -c 'import json,sys; m=json.load(sys.stdin)["media"]; print(m["title"] if m else "-")'; }
+expect() { # description, expected, command...
+  local what=$1 want=$2 got end=$((SECONDS + 60)); shift 2
+  while got=$("$@"); [ "$got" != "$want" ]; do
+    [ $SECONDS -lt $end ] || { echo "FAILED $what: expected '$want', got '$got'"; finish 1; }; sleep 1
+  done
+  echo "ok: $what"
+}
+order() { ui | grep -oE 'text="(rabbit320|sintel-short)"' | cut -d'"' -f2 | head -2 | tr '\n' ' '; }
+
+load "$CLIP" rabbit320
 shot loaded; texts
 tap "yt-dlp"; sleep 2; shot ytdlp
 ui | grep -oE 'Installed version: [^"]*|Updated to [^"]*|Update failed[^"]*|yt-dlp is up to date'
@@ -52,6 +67,42 @@ cmp smoke/relayed.mp4 direct.mp4 || { echo "Relayed video differs"; finish 1; }
 [ "$(curl -s -o /dev/null -w '%{http_code}' -r 100-199 "http://127.0.0.1:8080$URL")" = 206 ] || { echo "Ranges broken"; finish 1; }
 echo "Relayed video is identical ($(stat -c %s direct.mp4) bytes)"
 
+# Playlist
+tap "Enqueue" || finish 1
+load "$CLIP2" sintel-short
+tap "Enqueue"; sleep 1; shot enqueued
+tap 'Playlist \(2\)' || finish 1
+sleep 5 # let the "Added" message go
+shot playlist
+expect "both videos are listed" "rabbit320 sintel-short " order
+HANDLE=$(ui | grep -oE 'content-desc="Remove from playlist"[^>]*bounds="[^"]*"' | grep -oE '\[[0-9,]+\]\[[0-9,]+\]' | tr -c '0-9\n' ' ' | awk '{print $4 + 60, int(($2 + $5) / 2)}')
+read -r X1 Y1 X2 Y2 <<<"$(echo $HANDLE)"
+adb shell input draganddrop "$X2" "$Y2" "$X1" "$((Y1 - 40))" 1500
+expect "dragging reorders" "sintel-short rabbit320 " order
+tap "sintel-short"
+expect "tapping plays" "sintel-short" playing
+tap "Next in playlist"
+expect "next" "rabbit320" playing
+tap "Previous in playlist"
+expect "previous" "sintel-short" playing
+MEDIA=$(sync "" | python3 -c 'import json,sys; s=json.load(sys.stdin); print("media=%d&seek=%d" % (s["media"]["id"], s["seekSeq"]))')
+sync "$MEDIA&pos=52&dur=52&ended=1" >/dev/null
+expect "moves on when a video ends" "rabbit320" playing
+shot playlistplaying
+adb shell am force-stop app.ytprojector; sleep 1
+adb shell am start -W -n app.ytprojector/.MainActivity >/dev/null; sleep 4
+tap 'Playlist \(2\)' || { echo "FAILED: playlist not kept"; finish 1; }
+expect "order survives a restart" "sintel-short rabbit320 " order
+tap "Clear all"; sleep 1; shot cleared
+expect "clear all" "" order
+tap "Undo"
+expect "undo" "sintel-short rabbit320 " order
+tap "Remove from playlist"
+expect "remove" "rabbit320 " order
+curl -sSf --retry 10 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:8080/
+tap "Play"
+expect "play resumes the playlist" "rabbit320" playing
+
 # Informational only, see above.
 share "$YOUTUBE"; sleep 5
 end=$((SECONDS + 150))
@@ -62,11 +113,10 @@ shot youtube
 echo "YouTube result:"; texts
 for _ in 1 2 3; do ui | grep -q "Play on TV" && break; adb shell input swipe 540 1200 540 800 200; done
 if tap "Play on TV"; then
-  sync() { curl -sSf -X POST -d "client=smoke&hls=1" http://127.0.0.1:8080/api/sync; }
   # Merging picture and sound takes a moment; until then the TV gets an empty url.
   begin=$SECONDS; URL=""
   while [ -z "$URL" ] && [ $((SECONDS - begin)) -lt 60 ]; do
-    sleep 1; STATE=$(sync)
+    sleep 1; STATE=$(sync "")
     URL=$(python3 -c 'import json,sys; print((json.load(sys.stdin)["media"] or {}).get("url",""))' <<<"$STATE")
   done
   echo "Ready after $((SECONDS - begin))s: $STATE"

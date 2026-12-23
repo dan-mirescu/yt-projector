@@ -1,12 +1,10 @@
 package app.ytprojector
 
 import android.app.Application
-import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import app.ytprojector.core.MediaRequest
+import app.ytprojector.core.PlaylistItem
 import app.ytprojector.core.StreamFormat
-import app.ytprojector.core.StreamSource
 import app.ytprojector.core.VideoDetails
 import app.ytprojector.core.VideoUrl
 import kotlinx.coroutines.CancellationException
@@ -15,7 +13,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 
 data class LoadState(
     val url: String = "",
@@ -28,6 +25,7 @@ data class LoadState(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as App
     val controller = app.controller
+    val player = app.player
     val ytDlp = app.ytDlp
     val server = app.serverStatus.asStateFlow()
 
@@ -51,7 +49,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _load.update { LoadState(url = url, loading = true) }
         loadJob = viewModelScope.launch {
             try {
-                val result = ytDlp.extract(url)
+                val result = app.loader.load(url)
                 val video = result.video
                 val format = video.bestFormat(controller.state.value.tvSupportsHls)
                 _load.update { it.copy(loading = false, video = video, format = format, error = result.problem) }
@@ -66,41 +64,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun selectFormat(format: StreamFormat) = _load.update { it.copy(format = format) }
 
     fun play() {
-        val video = _load.value.video ?: return
-        val format = _load.value.format ?: return
-        val links = LinkRefresher(video.pageUrl)
-        val fallback = video.fallbacksFor(format).foldRight(null as MediaRequest?) { f, next -> request(video, f, links, next) }
-        controller.load(request(video, format, links, fallback))
+        val (video, format) = selected() ?: return
+        player.playNow(video.pageUrl, app.loader.request(video, format))
     }
 
-    private fun request(video: VideoDetails, format: StreamFormat, links: LinkRefresher, fallback: MediaRequest?) = MediaRequest(
-        title = video.title,
-        thumbnailUrl = video.thumbnailUrl,
-        durationSec = video.durationSec,
-        isLive = video.isLive,
-        qualityLabel = format.label,
-        kind = format.kind,
-        mime = format.mime,
-        source = StreamSource(format.url, format.headers) { links.fresh(format.id)?.let { it.url to it.headers } },
-        audioSource = format.audio?.let { audio ->
-            StreamSource(audio.url, audio.headers) { links.fresh(format.id)?.audio?.let { it.url to it.headers } }
-        },
-        fallback = fallback,
-    )
+    fun enqueue() {
+        val (video, format) = selected() ?: return
+        val isBest = format == video.bestFormat(controller.state.value.tvSupportsHls)
+        player.enqueue(
+            PlaylistItem(
+                pageUrl = video.pageUrl, title = video.title, thumbnailUrl = video.thumbnailUrl,
+                uploader = video.uploader, durationSec = video.durationSec,
+                maxHeight = format.height.takeIf { !isBest && it > 0 },
+            )
+        )
+    }
 
-    /** YouTube links expire after a few hours. Picture and sound expire together, so one lookup serves both. */
-    private inner class LinkRefresher(private val pageUrl: String) {
-        private var formats: List<StreamFormat> = emptyList()
-        private var time = 0L
-
-        @Synchronized // called on server threads, so blocking is fine
-        fun fresh(id: String): StreamFormat? {
-            if (time == 0L || SystemClock.elapsedRealtime() - time > 60_000) {
-                formats = runBlocking { ytDlp.extract(pageUrl) }.video.formats
-                time = SystemClock.elapsedRealtime()
-            }
-            return formats.firstOrNull { it.id == id }
-        }
+    private fun selected(): Pair<VideoDetails, StreamFormat>? {
+        val state = _load.value
+        return (state.video ?: return null) to (state.format ?: return null)
     }
 
     fun updateYtDlp() {

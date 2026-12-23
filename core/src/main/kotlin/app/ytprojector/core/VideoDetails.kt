@@ -66,6 +66,13 @@ data class VideoDetails(
     fun bestFormat(tvSupportsHls: Boolean?): StreamFormat? =
         formats.firstOrNull { it.kind == StreamKind.MP4 || tvSupportsHls != false } ?: formats.firstOrNull()
 
+    /** Like [bestFormat], but no larger than [maxHeight] when possible. */
+    fun formatFor(maxHeight: Int?, tvSupportsHls: Boolean?): StreamFormat? {
+        if (maxHeight == null) return bestFormat(tvSupportsHls)
+        val fitting = copy(formats = formats.filter { it.height <= maxHeight })
+        return fitting.bestFormat(tvSupportsHls) ?: formats.lastOrNull()
+    }
+
     /** What to try, in order, when the TV fails to play [format]. */
     fun fallbacksFor(format: StreamFormat): List<StreamFormat> {
         val files = formats.filter { it.kind == StreamKind.MP4 && it.id != format.id && it.height <= format.height }

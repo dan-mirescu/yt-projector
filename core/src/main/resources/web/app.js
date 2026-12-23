@@ -243,6 +243,7 @@
 
   function pressed(action, value) {
     barUntil = now() + BAR_MS;
+    if (action === 'next' || action === 'previous') { command(action); return; }
     if (!mediaId) { return; }
     if (blocked && (action === 'toggle' || action === 'play')) {
       // Must happen inside the key handler, or the browser refuses again.
@@ -265,6 +266,8 @@
       case 413: case 70: case 178: pressed('stop'); break;
       case 37: case 412: case 69: pressed('seekBy', -10); break;
       case 39: case 417: case 72: pressed('seekBy', 10); break;
+      case 176: case 425: case 427: pressed('next'); break;      // next track, channel up
+      case 177: case 424: case 428: pressed('previous'); break;  // previous track, channel down
       default: used = false;
     }
     if (used && e.preventDefault) { e.preventDefault(); }
@@ -284,11 +287,13 @@
     var offline = failures >= 3;
     var media = state && state.media;
     var message = '';
-    if (media && state.error) { message = state.error; }
+    var pending = state && state.pending;
+    if ((media || pending) && state.error) { message = state.error; }
     else if (media && blocked) { message = 'Press OK on your remote to start playing'; }
     show('idle', !media);
     if (!media) {
       setText('idleText', offline ? 'Lost contact with the phone. Is the app still running?'
+        : pending ? 'Loading: ' + pending
         : 'Ready. Pick a video on your phone and press Play.');
     }
     show('message', !!message);

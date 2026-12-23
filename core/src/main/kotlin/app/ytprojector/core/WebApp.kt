@@ -6,7 +6,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 
 /** Routes: the TV page, its API, and the media it plays. */
-class WebApp(private val controller: PlaybackController) {
+class WebApp(private val controller: PlaybackController, private val onSkip: (forward: Boolean) -> Unit = {}) {
     private val proxy = StreamProxy(controller::onProxyError, controller::onPrepared)
     private val server = HttpServer(::handle)
 
@@ -75,6 +75,8 @@ class WebApp(private val controller: PlaybackController) {
             "pause" -> controller.pause()
             "toggle" -> controller.toggle()
             "stop" -> controller.stop()
+            "next" -> onSkip(true)
+            "previous" -> onSkip(false)
             "seekBy" -> controller.seekBy(req.form["value"]?.toDoubleOrNull() ?: 0.0)
         }
         json(res, controller.state.value)
@@ -112,6 +114,7 @@ class WebApp(private val controller: PlaybackController) {
             put("url", if (!proxy.isReady(media)) "" else "/media/${media.id}/" + if (media.request.kind == StreamKind.HLS) "index.m3u8" else "video")
             put("thumb", if (media.request.thumbnailUrl != null) "/media/${media.id}/thumb.jpg" else "")
         }
+        put("pending", s.pending?.title ?: "")
         put("playing", s.playing)
         put("seekSeq", s.seekSeq)
         put("seekTo", s.seekTo)

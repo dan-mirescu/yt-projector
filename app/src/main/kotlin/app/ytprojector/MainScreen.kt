@@ -1,5 +1,6 @@
 package app.ytprojector
 
+import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -39,18 +41,27 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,20 +71,27 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.ytprojector.core.PlaybackController
 import app.ytprojector.core.PlayerState
+import app.ytprojector.core.PlaylistState
 import app.ytprojector.core.StreamFormat
 import app.ytprojector.core.VideoDetails
 import coil.compose.AsyncImage
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import java.text.NumberFormat
 
 private val Red = Color(0xFFC4302B)
+private const val VIDEO_TAB = 0
+private const val PLAYLIST_TAB = 1
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,22 +100,57 @@ fun MainScreen(vm: MainViewModel) {
     val player by vm.controller.state.collectAsStateWithLifecycle()
     val server by vm.server.collectAsStateWithLifecycle()
     val ytDlp by vm.ytDlp.status.collectAsStateWithLifecycle()
+    val playlist by vm.player.state.collectAsStateWithLifecycle()
     var showYtDlp by rememberSaveable { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableIntStateOf(VIDEO_TAB) }
+    val videoScroll = rememberScrollState()
+
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    var message by remember { mutableStateOf<Job?>(null) }
+    fun notify(text: String, action: String, onAction: () -> Unit) {
+        message?.cancel() // show the latest at once instead of queueing
+        message = scope.launch {
+            if (snackbar.showSnackbar(text, action, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) onAction()
+        }
+    }
+
+    // A video shared from another app should be visible even if the playlist was open.
+    LaunchedEffect(load.loading) { if (load.loading) tab = VIDEO_TAB }
+    BackHandler(enabled = tab == PLAYLIST_TAB) { tab = VIDEO_TAB }
 
     val colors = if (isSystemInDarkTheme()) darkColorScheme(primary = Color(0xFFFFB4AB)) else lightColorScheme(primary = Red)
     MaterialTheme(colorScheme = colors) {
         Scaffold(
             topBar = {
-                TopAppBar(
-                    title = { Text("YT Projector") },
-                    actions = { TextButton(onClick = { showYtDlp = true }) { Text("yt-dlp") } },
-                )
+                Column {
+                    TopAppBar(
+                        title = { Text("YT Projector") },
+                        actions = { TextButton(onClick = { showYtDlp = true }) { Text("yt-dlp") } },
+                    )
+                    val count = playlist.playlist.items.size
+                    PrimaryTabRow(selectedTabIndex = tab) {
+                        Tab(tab == VIDEO_TAB, onClick = { tab = VIDEO_TAB }, text = { Text("Video") })
+                        Tab(tab == PLAYLIST_TAB, onClick = { tab = PLAYLIST_TAB }, text = { Text(if (count > 0) "Playlist ($count)" else "Playlist") })
+                    }
+                }
             },
-            bottomBar = { NowPlaying(player, vm.controller) },
+            bottomBar = { NowPlaying(player, playlist, vm) },
+            snackbarHost = { SnackbarHost(snackbar) },
         ) { padding ->
+            if (tab == PLAYLIST_TAB) {
+                PlaylistView(
+                    playlist, player, Modifier.fillMaxSize().padding(padding),
+                    onPlay = vm.player::play,
+                    onMove = vm.player::move,
+                    onRemove = { item -> vm.player.remove(item.id).let { undo -> notify("Removed “${item.title.take(40)}”", "Undo", undo) } },
+                    onClear = { vm.player.clear().let { undo -> notify("Playlist cleared", "Undo", undo) } },
+                )
+                return@Scaffold
+            }
             Column(
                 Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()
-                    .verticalScroll(rememberScrollState()).padding(16.dp),
+                    .verticalScroll(videoScroll).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 TvAddress(server, player)
@@ -108,7 +161,12 @@ fun MainScreen(vm: MainViewModel) {
                     Text(busy ?: "Reading video information… this can take up to a minute.", style = MaterialTheme.typography.bodySmall)
                 }
                 load.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                load.video?.let { Video(it, load.format, vm) }
+                load.video?.let {
+                    Video(it, load.format, vm, onEnqueue = {
+                        vm.enqueue()
+                        notify("Added to playlist", "View") { tab = PLAYLIST_TAB }
+                    })
+                }
             }
         }
         if (showYtDlp) YtDlpDialog(vm, ytDlp) { showYtDlp = false }
@@ -163,7 +221,7 @@ private fun UrlInput(load: LoadState, vm: MainViewModel) {
 }
 
 @Composable
-private fun Video(video: VideoDetails, format: StreamFormat?, vm: MainViewModel) {
+private fun Video(video: VideoDetails, format: StreamFormat?, vm: MainViewModel, onEnqueue: () -> Unit) {
     var expanded by rememberSaveable(video.id) { mutableStateOf(false) }
     val numbers = remember { NumberFormat.getIntegerInstance() }
 
@@ -194,10 +252,17 @@ private fun Video(video: VideoDetails, format: StreamFormat?, vm: MainViewModel)
         }
         if (format != null) {
             QualityDropdown(video.formats, format, vm::selectFormat)
-            Button(onClick = vm::play, modifier = Modifier.fillMaxWidth()) {
-                Icon(painterResource(R.drawable.ic_play), null)
-                Spacer(Modifier.width(8.dp))
-                Text("Play on TV")
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(onClick = vm::play, modifier = Modifier.weight(1f)) {
+                    Icon(painterResource(R.drawable.ic_play), null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Play on TV", maxLines = 1)
+                }
+                OutlinedButton(onClick = onEnqueue, modifier = Modifier.weight(1f)) {
+                    Icon(painterResource(R.drawable.ic_enqueue), null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Enqueue", maxLines = 1)
+                }
             }
         }
     }
@@ -223,9 +288,11 @@ private fun QualityDropdown(formats: List<StreamFormat>, selected: StreamFormat,
 }
 
 @Composable
-private fun NowPlaying(state: PlayerState, controller: PlaybackController) {
+private fun NowPlaying(state: PlayerState, playlist: PlaylistState, vm: MainViewModel) {
+    val controller = vm.controller
     val request = state.media?.request
     val active = request != null
+    val on = active || state.pending != null // something is playing or on its way
     var dragging by remember(state.media?.id) { mutableStateOf<Float?>(null) }
 
     Card(
@@ -236,15 +303,16 @@ private fun NowPlaying(state: PlayerState, controller: PlaybackController) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 AsyncImage(
-                    model = request?.thumbnailUrl, contentDescription = null, contentScale = ContentScale.Crop,
+                    model = request?.thumbnailUrl ?: state.pending?.thumbnailUrl, contentDescription = null, contentScale = ContentScale.Crop,
                     modifier = Modifier.width(80.dp).height(45.dp).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.outlineVariant),
                 )
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(request?.title ?: "Nothing playing", maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                    Text(request?.title ?: state.pending?.title ?: "Nothing playing", maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                     val problem = state.error ?: "Press OK on the TV remote to start".takeIf { active && state.needsTvInput }
                     Text(
                         problem ?: when {
+                            state.pending != null -> "Loading…"
                             !state.tvConnected -> if (active) "Waiting for the TV to open the page" else "No TV connected"
                             !active -> "TV connected"
                             state.notice != null && state.position < 30 -> state.notice!!
@@ -274,21 +342,34 @@ private fun NowPlaying(state: PlayerState, controller: PlaybackController) {
                 Text(if (request?.isLive == true) "LIVE" else clock(state.duration), style = MaterialTheme.typography.labelSmall)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Control(R.drawable.ic_stop, "Stop", active) { controller.stop() }
-                Control(R.drawable.ic_rewind, "Back 10 seconds", seekable) { controller.seekBy(-10.0) }
+                Control(R.drawable.ic_stop, "Stop", on) { controller.stop() }
+                Control(R.drawable.ic_previous, "Previous in playlist", playlist.hasPrevious) { vm.player.previous() }
+                JumpControl("−10", "Back 10 seconds", seekable) { controller.seekBy(-10.0) }
                 val showPause = state.playing && state.error == null
-                Control(if (showPause) R.drawable.ic_pause else R.drawable.ic_play, if (showPause) "Pause" else "Play", active, 36) { controller.toggle() }
-                Control(R.drawable.ic_forward, "Forward 10 seconds", seekable) { controller.seekBy(10.0) }
-                Control(if (state.muted) R.drawable.ic_volume_off else R.drawable.ic_volume, if (state.muted) "Unmute" else "Mute", active) { controller.toggleMute() }
+                Control(
+                    if (showPause) R.drawable.ic_pause else R.drawable.ic_play, if (showPause) "Pause" else "Play",
+                    enabled = active || state.error != null || (!on && playlist.playlist.items.isNotEmpty()), size = 36,
+                ) { vm.player.toggle() }
+                JumpControl("+10", "Forward 10 seconds", seekable) { controller.seekBy(10.0) }
+                Control(R.drawable.ic_next, "Next in playlist", playlist.hasNext) { vm.player.next() }
+                Control(if (state.muted) R.drawable.ic_volume_off else R.drawable.ic_volume, if (state.muted) "Unmute" else "Mute", on) { controller.toggleMute() }
             }
         }
     }
 }
 
+/** Seven controls share the row, so each takes an equal part of it instead of a fixed 48 dp. */
 @Composable
-private fun Control(@DrawableRes icon: Int, description: String, enabled: Boolean, size: Int = 24, onClick: () -> Unit) {
-    IconButton(onClick = onClick, enabled = enabled) {
+private fun RowScope.Control(@DrawableRes icon: Int, description: String, enabled: Boolean, size: Int = 24, onClick: () -> Unit) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.weight(1f)) {
         Icon(painterResource(icon), description, Modifier.size(size.dp))
+    }
+}
+
+@Composable
+private fun RowScope.JumpControl(label: String, description: String, enabled: Boolean, onClick: () -> Unit) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.weight(1f).semantics { contentDescription = description }) {
+        Text(label, style = MaterialTheme.typography.titleSmall, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
     }
 }
 
@@ -326,7 +407,7 @@ private fun YtDlpDialog(vm: MainViewModel, status: YtDlpStatus, onClose: () -> U
     )
 }
 
-private fun clock(seconds: Double): String {
+internal fun clock(seconds: Double): String {
     val s = if (seconds.isFinite()) seconds.toLong() else 0
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
 }

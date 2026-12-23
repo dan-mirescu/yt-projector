@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Drives the installed app on an emulator. The clip is a plain MP4 rather than a YouTube video because
+# YouTube blocks data-centre addresses; everything after yt-dlp's extraction is the same.
+set -uo pipefail
+CLIP="https://raw.githubusercontent.com/mdn/learning-area/main/html/multimedia-and-embedding/video-and-audio-content/rabbit320.mp4"
+YOUTUBE="https://www.youtube.com/watch?v=jNQXAC9IVRw"
+mkdir -p smoke
+
+shot() { adb exec-out screencap -p > "smoke/$1.png"; }
+ui() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml; }
+wait_for() { # text, seconds
+  for _ in $(seq "$(($2 / 3))"); do ui | grep -q "$1" && return 0; sleep 3; done
+  echo "Timed out waiting for: $1"; return 1
+}
+tap() { # text
+  local b; b=$(ui | grep -oE "text=\"$1\"[^>]*bounds=\"\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]\"" | head -1 | grep -oE '\[[0-9,]+\]\[[0-9,]+\]' | tr -c '0-9\n' ' ')
+  [ -n "$b" ] || { echo "Can't find: $1"; return 1; }
+  set -- $b; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+}
+share() { adb shell am start -n app.ytprojector/.MainActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "'$1'"; }
+finish() { shot final; adb logcat -d > smoke/logcat.txt; grep -E "AndroidRuntime|YtDlp" smoke/logcat.txt | tail -40; exit "$1"; }
+
+adb install -g yt-projector-x86_64.apk || exit 1
+adb shell am start -W -n app.ytprojector/.MainActivity
+adb forward tcp:8080 tcp:8080
+sleep 5; shot start
+curl -sSf --retry 10 --retry-delay 2 --retry-all-errors http://127.0.0.1:8080/ | grep -q "YT Projector" || { echo "No TV page"; finish 1; }
+
+share "$CLIP"
+wait_for "Play on TV" 240 || finish 1
+shot loaded
+tap "yt-dlp"; sleep 2; shot ytdlp
+ui | grep -oE 'Installed version: [^"]*|Updated to [^"]*|Update failed[^"]*|yt-dlp is up to date'
+ui | grep -q "Update failed" && finish 1
+tap "Done"; sleep 1
+adb shell input swipe 500 1200 500 500; sleep 1
+tap "Play on TV" || finish 1
+sleep 2; shot playing
+
+STATE=$(curl -sSf -X POST -d "client=smoke&hls=1" http://127.0.0.1:8080/api/sync); echo "$STATE"
+URL=$(echo "$STATE" | python3 -c 'import json,sys; print(json.load(sys.stdin)["media"]["url"])') || finish 1
+curl -sSf -o smoke/relayed.mp4 "http://127.0.0.1:8080$URL"
+curl -sSfL -o direct.mp4 "$CLIP"
+cmp smoke/relayed.mp4 direct.mp4 || { echo "Relayed video differs"; finish 1; }
+[ "$(curl -s -o /dev/null -w '%{http_code}' -r 100-199 "http://127.0.0.1:8080$URL")" = 206 ] || { echo "Ranges broken"; finish 1; }
+echo "Relayed video is identical ($(stat -c %s direct.mp4) bytes)"
+
+# Informational only: tells us what YouTube answers, if it answers a CI machine at all.
+share "$YOUTUBE"; sleep 5
+for _ in $(seq 40); do ui | grep -q "Reading video information" || break; sleep 3; done
+shot youtube
+echo "YouTube result:"; ui | grep -oE 'text="[^"]+"' | head -20
+finish 0

@@ -7,9 +7,11 @@ YOUTUBE="https://www.youtube.com/watch?v=jNQXAC9IVRw"
 mkdir -p smoke
 
 shot() { adb exec-out screencap -p > "smoke/$1.png"; }
-ui() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml; }
+# Prints nothing while a progress bar is moving: uiautomator waits for the screen to be still.
+ui() { adb shell 'rm -f /sdcard/ui.xml; timeout 15 uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; cat /sdcard/ui.xml 2>/dev/null'; }
 wait_for() { # text, seconds
-  for _ in $(seq "$(($2 / 3))"); do ui | grep -q "$1" && return 0; sleep 3; done
+  local end=$((SECONDS + $2))
+  while [ $SECONDS -lt $end ]; do ui | grep -q "$1" && return 0; sleep 1; done
   echo "Timed out waiting for: $1"; return 1
 }
 tap() { # text
@@ -27,7 +29,7 @@ sleep 5; shot start
 curl -sSf --retry 10 --retry-delay 2 --retry-all-errors http://127.0.0.1:8080/ | grep -q "YT Projector" || { echo "No TV page"; finish 1; }
 
 share "$CLIP"
-wait_for "Play on TV" 240 || finish 1
+wait_for "Play on TV" 180 || finish 1
 shot loaded
 tap "yt-dlp"; sleep 2; shot ytdlp
 ui | grep -oE 'Installed version: [^"]*|Updated to [^"]*|Update failed[^"]*|yt-dlp is up to date'
@@ -47,7 +49,8 @@ echo "Relayed video is identical ($(stat -c %s direct.mp4) bytes)"
 
 # Informational only: tells us what YouTube answers, if it answers a CI machine at all.
 share "$YOUTUBE"; sleep 5
-for _ in $(seq 40); do ui | grep -q "Reading video information" || break; sleep 3; done
+end=$((SECONDS + 120))
+while [ $SECONDS -lt $end ] && [ -z "$(ui)" ]; do sleep 1; done
 shot youtube
 echo "YouTube result:"; ui | grep -oE 'text="[^"]+"' | head -20
 finish 0

@@ -6,6 +6,7 @@ CLIP2="https://raw.githubusercontent.com/mdn/learning-area/main/javascript/apis/
 CLIP="https://raw.githubusercontent.com/mdn/learning-area/main/html/multimedia-and-embedding/video-and-audio-content/rabbit320.mp4"
 YOUTUBE="https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 mkdir -p smoke
+echo "Runner resolves api.github.com to: $(getent ahostsv4 api.github.com | awk '{print $1}' | sort -u | tr "\n" " ")"
 
 shot() { adb exec-out screencap -p > "smoke/$1.png"; }
 # Prints nothing while a progress bar is moving: uiautomator waits for the screen to be still.

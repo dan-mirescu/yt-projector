@@ -31,6 +31,12 @@ class ParserTest {
         assertEquals("18", d.bestFormat(false)?.id)
     }
 
+    @Test fun acceptsDirectVideoLinks() {
+        val d = YtDlpParser.parse("""{"id":"r","title":"r","formats":null,"url":"https://h/r.mp4","protocol":"https","format_id":"0","ext":"mp4"}""")
+        assertEquals(listOf("https://h/r.mp4"), d.formats.map { it.url })
+        assertEquals("Default (0) · MP4", d.formats[0].label)
+    }
+
     @Test fun findsUrls() {
         assertEquals("https://youtu.be/x?si=1", VideoUrl.find("Watch this https://youtu.be/x?si=1 now"))
         assertEquals("https://m.youtube.com/watch?v=x", VideoUrl.find("m.youtube.com/watch?v=x"))

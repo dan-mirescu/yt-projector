@@ -20,7 +20,8 @@ tap() { # text
   set -- $b; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
 }
 share() { adb shell am start -n app.ytprojector/.MainActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "'$1'"; }
-finish() { shot final; adb logcat -d > smoke/logcat.txt; grep -E "AndroidRuntime|YtDlp" smoke/logcat.txt | tail -40; exit "$1"; }
+texts() { ui | grep -oE 'text="[^"]+"' | cut -c1-300; }
+finish() { shot final; [ "$1" = 0 ] || { echo "On screen:"; texts; }; adb logcat -d > smoke/logcat.txt; grep -E "AndroidRuntime|YtDlp" smoke/logcat.txt | tail -40; exit "$1"; }
 
 adb install -g yt-projector-x86_64.apk || exit 1
 adb shell am start -W -n app.ytprojector/.MainActivity
@@ -29,13 +30,17 @@ sleep 5; shot start
 curl -sSf --retry 10 --retry-delay 2 --retry-all-errors http://127.0.0.1:8080/ | grep -q "YT Projector" || { echo "No TV page"; finish 1; }
 
 share "$CLIP"
-wait_for "Play on TV" 180 || finish 1
-shot loaded
+# "Quality" may still be below the fold, so scroll while waiting.
+end=$((SECONDS + 180))
+until ui | grep -q "Play on TV"; do
+  [ $SECONDS -lt $end ] || { echo "Video never loaded"; finish 1; }
+  adb shell input swipe 540 1200 540 800 200
+done
+shot loaded; texts
 tap "yt-dlp"; sleep 2; shot ytdlp
 ui | grep -oE 'Installed version: [^"]*|Updated to [^"]*|Update failed[^"]*|yt-dlp is up to date'
 ui | grep -q "Update failed" && finish 1
 tap "Done"; sleep 1
-adb shell input swipe 500 1200 500 500; sleep 1
 tap "Play on TV" || finish 1
 sleep 2; shot playing
 
@@ -52,5 +57,5 @@ share "$YOUTUBE"; sleep 5
 end=$((SECONDS + 120))
 while [ $SECONDS -lt $end ] && [ -z "$(ui)" ]; do sleep 1; done
 shot youtube
-echo "YouTube result:"; ui | grep -oE 'text="[^"]+"' | head -20
+echo "YouTube result:"; texts
 finish 0

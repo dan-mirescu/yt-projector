@@ -77,7 +77,8 @@ object YtDlpParser {
 
         val id = root.str("id") ?: ""
         val duration = root.num("duration") ?: 0.0
-        val formats = (root["formats"] as? JsonArray).orEmpty()
+        // For a link straight to a video file there is no list; the only stream is the object itself.
+        val formats = (root["formats"] as? JsonArray ?: listOf(root))
             .mapNotNull { (it as? JsonObject)?.let { f -> parseFormat(f, duration) } }
             .sortedWith(
                 compareByDescending<StreamFormat> { it.height }

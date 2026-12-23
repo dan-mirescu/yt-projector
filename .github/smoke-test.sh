@@ -51,6 +51,8 @@ expect() { # description, expected, command...
 }
 order() { ui | grep -oE 'text="(rabbit320|sintel-short)"' | cut -d'"' -f2 | head -2 | tr '\n' ' '; }
 
+listed() { ui | grep -o "Remove from playlist" | head -1; }
+
 load "$CLIP" rabbit320
 shot loaded; texts
 tap "yt-dlp"; sleep 2; shot ytdlp
@@ -94,15 +96,17 @@ adb shell am force-stop app.ytprojector; sleep 1
 adb shell am start -W -n app.ytprojector/.MainActivity >/dev/null; sleep 4
 tap 'Playlist \(2\)' || { echo "FAILED: playlist not kept"; finish 1; }
 expect "order survives a restart" "sintel-short rabbit320 " order
-tap "Clear all"; sleep 1; shot cleared
-expect "clear all" "" order
-tap "Undo"
-expect "undo" "sintel-short rabbit320 " order
+tap "Clear all"; sleep 1
+tap "Undo" || finish 1
+expect "undo clearing" "sintel-short rabbit320 " order
 tap "Remove from playlist"
 expect "remove" "rabbit320 " order
 curl -sSf --retry 10 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:8080/
 tap "Play"
 expect "play resumes the playlist" "rabbit320" playing
+tap "Clear all"
+expect "clear all" "" listed
+expect "clearing keeps the video playing" "rabbit320" playing
 
 # Informational only, see above.
 share "$YOUTUBE"; sleep 5

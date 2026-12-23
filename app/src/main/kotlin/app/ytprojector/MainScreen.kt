@@ -111,7 +111,9 @@ fun MainScreen(vm: MainViewModel) {
     fun notify(text: String, action: String, onAction: () -> Unit) {
         message?.cancel() // show the latest at once instead of queueing
         message = scope.launch {
-            if (snackbar.showSnackbar(text, action, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) onAction()
+            // Leave time to notice a mistake before the chance to undo it goes away.
+            val duration = if (action == "Undo") SnackbarDuration.Long else SnackbarDuration.Short
+            if (snackbar.showSnackbar(text, action, duration = duration) == SnackbarResult.ActionPerformed) onAction()
         }
     }
 

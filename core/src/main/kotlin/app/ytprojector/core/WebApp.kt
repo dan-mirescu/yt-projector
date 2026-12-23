@@ -63,6 +63,12 @@ class WebApp(private val controller: PlaybackController, private val onSkip: (fo
                 mediaId = f["media"]?.toLongOrNull() ?: 0, seekSeq = f["seek"]?.toLongOrNull() ?: -1,
                 position = num("pos"), duration = num("dur"), buffering = flag("buf"),
                 blocked = flag("blocked"), ended = flag("ended"), errorCode = num("err").toInt(),
+                fullscreen = when (f["fs"]) {
+                    "off" -> FullscreenStatus.OFF
+                    "wait" -> FullscreenStatus.WAITING
+                    "on" -> FullscreenStatus.ON
+                    else -> FullscreenStatus.UNSUPPORTED
+                },
             )
         )
         json(res, controller.state.value)
@@ -75,6 +81,7 @@ class WebApp(private val controller: PlaybackController, private val onSkip: (fo
             "pause" -> controller.pause()
             "toggle" -> controller.toggle()
             "stop" -> controller.stop()
+            "leaveFullscreen" -> controller.setFullscreen(false)
             "next" -> onSkip(true)
             "previous" -> onSkip(false)
             "seekBy" -> controller.seekBy(req.form["value"]?.toDoubleOrNull() ?: 0.0)
@@ -121,6 +128,7 @@ class WebApp(private val controller: PlaybackController, private val onSkip: (fo
         put("pos", s.position)
         put("volume", s.volume)
         put("muted", s.muted)
+        put("fullscreen", s.fullscreen)
         put("error", s.error ?: "")
     }.toString()
 }

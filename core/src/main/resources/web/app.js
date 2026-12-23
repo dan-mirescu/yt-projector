@@ -70,6 +70,7 @@
     } catch (e) {}
     if (changed) { barUntil = now() + BAR_MS; }
     enforce();
+    enforceFullscreen();
     render();
   }
 
@@ -129,6 +130,83 @@
         if (forMedia === mediaId && err && err.name === 'NotAllowedError') { blocked = true; render(); }
       });
     }
+  }
+
+  /* ---- full screen ----
+   * Browsers only allow it during a key press or click on this device. So when the phone asks, try at once
+   * (some old browsers don't mind), and otherwise wait for the next key. Leaving is always allowed. */
+
+  var root = document.documentElement;
+  var enterFn = root.requestFullscreen || root.webkitRequestFullscreen || root.webkitRequestFullScreen ||
+    root.mozRequestFullScreen || root.msRequestFullscreen;
+  var leaveFn = document.exitFullscreen || document.webkitExitFullscreen || document.webkitCancelFullScreen ||
+    document.mozCancelFullScreen || document.msExitFullscreen;
+  var fsAllowed = !(document.fullscreenEnabled === false || document.webkitFullscreenEnabled === false ||
+    document.mozFullScreenEnabled === false || document.msFullscreenEnabled === false);
+  var fsUsable = !!(enterFn && fsAllowed) || !!video.webkitEnterFullscreen;
+  var fsTriedAt = 0;        // 0: not asked yet
+  var fsWaiting = false;    // refused; the next key press tries again
+  var fsKeyTries = 0;       // refusals in spite of a key press
+  var fsWasOn = false;
+  var fsLeft = false;       // left with the TV's own Back key; don't go straight back in
+
+  function isFullscreen() {
+    return !!(document.fullscreenElement || document.webkitFullscreenElement || document.webkitCurrentFullScreenElement ||
+      document.mozFullScreenElement || document.msFullscreenElement || document.webkitIsFullScreen ||
+      document.mozFullScreen || video.webkitDisplayingFullscreen);
+  }
+
+  function enterFullscreen() {
+    var promise;
+    fsTriedAt = now();
+    try {
+      // The whole page if possible, as that keeps our title bar and messages visible.
+      if (enterFn && fsAllowed) { promise = enterFn.call(root); } else { video.webkitEnterFullscreen(); }
+    } catch (e) {}
+    if (promise && promise.then) { promise.then(function () {}, function () {}); } // outcome is seen by polling
+  }
+
+  function leaveFullscreen() {
+    try {
+      if (video.webkitDisplayingFullscreen && video.webkitExitFullscreen) { video.webkitExitFullscreen(); return; }
+      var promise = leaveFn && leaveFn.call(document);
+      if (promise && promise.then) { promise.then(function () {}, function () {}); }
+    } catch (e) {}
+  }
+
+  function enforceFullscreen() {
+    if (!state || !fsUsable) { return; }
+    var on = isFullscreen();
+    if (on) {
+      fsWaiting = false;
+      fsKeyTries = 0;
+    } else if (fsWasOn && state.fullscreen) {
+      fsLeft = true;
+      command('leaveFullscreen');
+    }
+    fsWasOn = on;
+    if (!state.fullscreen) {
+      fsWaiting = false;
+      fsLeft = false;
+      fsTriedAt = 0;
+      if (on) { leaveFullscreen(); }
+    } else if (!on && !fsLeft && !fsWaiting) {
+      if (!fsTriedAt) {
+        enterFullscreen();
+      } else if (now() - fsTriedAt > 1500) {
+        fsWaiting = true;
+        if (fsKeyTries >= 2) { fsUsable = false; fsWaiting = false; command('leaveFullscreen'); } // it only pretends
+      }
+    }
+  }
+
+  /* Returns true if the key press was used up. */
+  function fullscreenKey() {
+    if (!fsWaiting) { return false; }
+    fsWaiting = false;
+    fsKeyTries++;
+    enterFullscreen();
+    return true;
   }
 
   /* ---- video events ---- */
@@ -206,7 +284,8 @@
       buf: mediaId && !video.ended && !errorCode && video.readyState < 3 ? 1 : 0,
       blocked: blocked ? 1 : 0,
       ended: video.ended ? 1 : 0,
-      err: errorCode
+      err: errorCode,
+      fs: !fsUsable ? 'no' : isFullscreen() ? 'on' : fsWaiting ? 'wait' : 'off'
     }, function (result) {
       syncing = false;
       if (result) {
@@ -243,6 +322,8 @@
 
   function pressed(action, value) {
     barUntil = now() + BAR_MS;
+    // OK means "full screen" while we ask for it, unless it is also needed to start the video.
+    if (fullscreenKey() && action === 'toggle' && !blocked) { render(); return; }
     if (action === 'next' || action === 'previous') { command(action); return; }
     if (!mediaId) { return; }
     if (blocked && (action === 'toggle' || action === 'play')) {
@@ -298,6 +379,7 @@
     }
     show('message', !!message);
     if (message) { setText('messageText', message); }
+    show('hint', fsWaiting && !message);
     show('spinner', !!media && !message && (!mediaId || (!video.ended && video.readyState < 3)));
 
     var bar = !!media && !!mediaId && !message && (now() < barUntil || video.paused);
@@ -310,7 +392,7 @@
     }
   }
 
-  setInterval(function () { enforce(); render(); sync(); }, SYNC_MS);
+  setInterval(function () { enforce(); enforceFullscreen(); render(); sync(); }, SYNC_MS);
   sync();
   setTimeout(openEvents, 500); // after the page has loaded, or some browsers show a loading cursor forever
 })();

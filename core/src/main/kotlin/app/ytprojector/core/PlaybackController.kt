@@ -49,6 +49,15 @@ class Media(val id: Long, val request: MediaRequest)
 /** The next video, while its stream is still being looked up. Compared by identity. */
 class Pending(val title: String, val thumbnailUrl: String?)
 
+/** What the TV's browser makes of a request for full screen. */
+enum class FullscreenStatus {
+    UNSUPPORTED,
+    OFF,
+    /** Browsers insist on a key press on the TV itself; the page is waiting for one. */
+    WAITING,
+    ON,
+}
+
 data class PlayerState(
     /** Bumped whenever something the TV must act on changes. */
     val rev: Long = 0,
@@ -60,6 +69,8 @@ data class PlayerState(
     val seekTo: Double = 0.0,
     val volume: Int = 100,
     val muted: Boolean = false,
+    /** Wanted by the user; see [tvFullscreen] for what the TV did about it. */
+    val fullscreen: Boolean = false,
     // Reported by the TV
     val position: Double = 0.0,
     val duration: Double = 0.0,
@@ -71,6 +82,7 @@ data class PlayerState(
     val notice: String? = null,
     val tvConnected: Boolean = false,
     val tvSupportsHls: Boolean? = null,
+    val tvFullscreen: FullscreenStatus = FullscreenStatus.UNSUPPORTED,
 )
 
 data class TvReport(
@@ -84,6 +96,7 @@ data class TvReport(
     val blocked: Boolean,
     val ended: Boolean,
     val errorCode: Int,
+    val fullscreen: FullscreenStatus = FullscreenStatus.UNSUPPORTED,
 )
 
 /**
@@ -160,6 +173,7 @@ class PlaybackController(private val now: () -> Long = { System.nanoTime() / 1_0
 
     fun setVolume(volume: Int) = change { it.copy(volume = volume.coerceIn(0, 100), muted = false) }
     fun changeVolume(delta: Int) = setVolume(state.value.volume + delta)
+    fun setFullscreen(on: Boolean) = change { if (it.fullscreen == on) it else it.copy(fullscreen = on) }
     fun toggleMute() = change { it.copy(muted = !it.muted) }
 
     private fun PlayerState.seekedTo(seconds: Double): PlayerState {
@@ -192,7 +206,7 @@ class PlaybackController(private val now: () -> Long = { System.nanoTime() / 1_0
         if (primaryTv != r.clientId) return@synchronized
         primarySeen = now()
 
-        var s = _state.value.copy(tvConnected = true, tvSupportsHls = r.supportsHls)
+        var s = _state.value.copy(tvConnected = true, tvSupportsHls = r.supportsHls, tvFullscreen = r.fullscreen)
         val media = s.media
         if (media != null && s.error == null) {
             val fallback = media.request.fallback
@@ -227,7 +241,9 @@ class PlaybackController(private val now: () -> Long = { System.nanoTime() / 1_0
     fun checkTvTimeout() = synchronized(lock) {
         if (_state.value.tvConnected && now() - primarySeen > TV_TIMEOUT_MS) {
             primaryTv = null
-            _state.value = _state.value.copy(tvConnected = false, buffering = false, needsTvInput = false)
+            _state.value = _state.value.copy(
+                tvConnected = false, buffering = false, needsTvInput = false, tvFullscreen = FullscreenStatus.UNSUPPORTED,
+            )
         }
     }
 

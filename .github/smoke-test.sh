@@ -108,6 +108,14 @@ tap "Clear all"
 expect "clear all" "" listed
 expect "clearing keeps the video playing" "rabbit320" playing
 
+wanted() { sync "fs=$1" | python3 -c 'import json,sys; print(json.load(sys.stdin)["fullscreen"])'; }
+expect "TV offers full screen" "False" wanted off
+sleep 1; tap "Full screen on the TV"
+expect "phone asks for full screen" "True" wanted wait
+sleep 1; ui | grep -q "Press OK on the TV remote for full screen" || { echo "FAILED: no hint on the phone"; finish 1; }
+tap "Leave full screen on the TV"
+expect "phone leaves full screen" "False" wanted on
+
 # Informational only, see above.
 share "$YOUTUBE"; sleep 5
 end=$((SECONDS + 150))

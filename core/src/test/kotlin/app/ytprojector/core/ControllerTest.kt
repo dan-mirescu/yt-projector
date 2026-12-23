@@ -64,6 +64,25 @@ class ControllerTest {
     }
 }
 
+class FullscreenTest {
+    private var time = 100_000L
+    private val c = PlaybackController { time }
+
+    @Test fun keepsTheWishApartFromWhatTheTvDid() {
+        fun report(fs: FullscreenStatus) = c.onReport(TvReport("a", true, 0, 0, 0.0, 0.0, false, false, false, 0, fs))
+        report(FullscreenStatus.OFF)
+        val rev = c.state.value.rev
+        c.setFullscreen(true)
+        assertTrue(c.state.value.rev > rev) // pushed to the TV
+        report(FullscreenStatus.WAITING)
+        assertTrue(c.state.value.fullscreen); assertEquals(FullscreenStatus.WAITING, c.state.value.tvFullscreen)
+        c.stop()
+        assertTrue(c.state.value.fullscreen) // lasts from one video to the next
+        time += 11_000; c.checkTvTimeout()
+        assertEquals(FullscreenStatus.UNSUPPORTED, c.state.value.tvFullscreen)
+    }
+}
+
 class PrepareTest {
     private val c = PlaybackController()
     private val s get() = c.state.value

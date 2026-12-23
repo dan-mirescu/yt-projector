@@ -17,6 +17,9 @@ browser that can play HTML5 video.
    reorder, ✕ to remove. The next video starts by itself; ⏮ ⏭ in the player, or channel up/down on many TV remotes, skip.
    "Play on TV" doesn't change the playlist: it continues after that video. The playlist is kept between app starts.
 
+The button at the right of the player panel puts the TV's browser in full screen. Browsers only allow that during a key press
+on the TV, so the TV may ask you to press OK once; after that it stays full screen from video to video.
+
 ## When a video won't load
 
 YouTube changes often, and yt-dlp keeps up with it. The app checks for a new yt-dlp once a day; the **yt-dlp** button

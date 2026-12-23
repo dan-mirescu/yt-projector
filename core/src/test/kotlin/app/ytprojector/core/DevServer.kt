@@ -2,7 +2,7 @@ package app.ytprojector.core
 
 /**
  * Runs the TV page on a computer. Arguments are stream URLs (.m3u8, a file, or video+audio to merge); commands on stdin:
- * load N, play, pause, stop, seek S, vol V, mute, state
+ * load N, play, pause, stop, seek S, vol V, mute, full 0|1, state
  */
 fun main(args: Array<String>) {
     val controller = PlaybackController()
@@ -25,6 +25,7 @@ fun main(args: Array<String>) {
             "stop" -> controller.stop()
             "seek" -> controller.seekTo(value.toDouble())
             "vol" -> controller.setVolume(value.toInt())
+            "full" -> controller.setFullscreen(value == "1")
             "mute" -> controller.toggleMute()
         }
         controller.checkTvTimeout()

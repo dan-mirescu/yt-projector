@@ -8,6 +8,7 @@ h1 { font-size: 56px; margin: 0 0 20px 0; color: #ff4e45; }
 p { margin: 0 0 16px 0; line-height: 1.4; }
 .small { font-size: 18px; color: #888; }
 #spinner { position: absolute; top: 5%; right: 5%; padding: 10px 20px; background: #222; }
+#hint { position: absolute; top: 5%; left: 5%; padding: 10px 20px; background: #ff4e45; }
 #bar { position: absolute; left: 0; right: 0; bottom: 0; padding: 20px 5% 30px 5%; background: #111; background: rgba(0, 0, 0, 0.7); }
 #title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-bottom: 14px; }
 #track { height: 8px; background: #555; font-size: 1px; }

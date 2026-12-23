@@ -80,6 +80,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.ytprojector.core.FullscreenStatus
 import app.ytprojector.core.PlayerState
 import app.ytprojector.core.PlaylistState
 import app.ytprojector.core.StreamFormat
@@ -312,6 +313,7 @@ private fun NowPlaying(state: PlayerState, playlist: PlaylistState, vm: MainView
                 Column(Modifier.weight(1f)) {
                     Text(request?.title ?: state.pending?.title ?: "Nothing playing", maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                     val problem = state.error ?: "Press OK on the TV remote to start".takeIf { active && state.needsTvInput }
+                        ?: "Press OK on the TV remote for full screen".takeIf { state.tvFullscreen == FullscreenStatus.WAITING }
                     Text(
                         problem ?: when {
                             state.pending != null -> "Loading…"
@@ -325,6 +327,15 @@ private fun NowPlaying(state: PlayerState, playlist: PlaylistState, vm: MainView
                         },
                         maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
                         color = if (problem != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(
+                    onClick = { controller.setFullscreen(!state.fullscreen) },
+                    enabled = state.tvConnected && state.tvFullscreen != FullscreenStatus.UNSUPPORTED,
+                ) {
+                    Icon(
+                        painterResource(if (state.fullscreen) R.drawable.ic_fullscreen_exit else R.drawable.ic_fullscreen),
+                        if (state.fullscreen) "Leave full screen on the TV" else "Full screen on the TV",
                     )
                 }
             }

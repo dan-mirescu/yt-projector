@@ -75,8 +75,8 @@ class YtDlp(private val context: Context) {
     }
 
     private fun explainNoStreams(video: VideoDetails, log: String): String {
-        if (video.hasSeparateStreams) {
-            return "YouTube offers this video only as separate picture and sound, which this version can't combine yet."
+        if (video.hasOtherStreams) {
+            return "YouTube offers this video only in formats that older TVs can't play."
         }
         // With --ignore-no-formats-error the reason (private, sign-in needed, …) arrives as a warning.
         val reason = log.lines()

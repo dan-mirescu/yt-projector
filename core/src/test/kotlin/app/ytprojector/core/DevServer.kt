@@ -1,7 +1,7 @@
 package app.ytprojector.core
 
 /**
- * Runs the TV page on a computer. Arguments are stream URLs (.m3u8 or a file); commands on stdin:
+ * Runs the TV page on a computer. Arguments are stream URLs (.m3u8, a file, or video+audio to merge); commands on stdin:
  * load N, play, pause, stop, seek S, vol V, mute, state
  */
 fun main(args: Array<String>) {
@@ -11,7 +11,8 @@ fun main(args: Array<String>) {
         val kind = if (url.endsWith(".m3u8")) StreamKind.HLS else StreamKind.MP4
         return MediaRequest(
             "Test: ${url.substringAfterLast('/')}", null, 0.0, false, kind.name, kind,
-            if (kind == StreamKind.HLS) "application/vnd.apple.mpegurl" else "video/mp4", StreamSource(url),
+            if (kind == StreamKind.HLS) "application/vnd.apple.mpegurl" else "video/mp4", StreamSource(url.substringBefore('+')),
+            audioSource = url.substringAfter('+', "").ifEmpty { null }?.let { StreamSource(it) },
             fallback = args.firstOrNull { !it.endsWith(".m3u8") }?.takeIf { kind == StreamKind.HLS }?.let(::request),
         )
     }

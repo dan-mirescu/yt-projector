@@ -55,7 +55,7 @@
     if (state && s.rev < state.rev && s.media && state.media && s.media.id === state.media.id) { return; } // late reply
     var changed = !state || s.rev !== state.rev;
     state = s;
-    if (!s.media) {
+    if (!s.media || !s.media.url) { // no url yet: the phone is still preparing the stream
       if (mediaId) { unload(); }
     } else if (s.media.id !== mediaId) {
       load(s);
@@ -293,9 +293,9 @@
     }
     show('message', !!message);
     if (message) { setText('messageText', message); }
-    show('spinner', !!media && !message && !video.ended && video.readyState < 3);
+    show('spinner', !!media && !message && (!mediaId || (!video.ended && video.readyState < 3)));
 
-    var bar = !!media && !message && (now() < barUntil || video.paused);
+    var bar = !!media && !!mediaId && !message && (now() < barUntil || video.paused);
     show('bar', bar);
     if (bar) {
       var pos = pendingSeek === null ? finite(video.currentTime) : pendingSeek, dur = finite(video.duration);

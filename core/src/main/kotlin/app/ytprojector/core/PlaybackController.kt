@@ -38,6 +38,8 @@ data class MediaRequest(
     val kind: StreamKind,
     val mime: String,
     val source: StreamSource,
+    /** Set when [source] has no sound: the phone combines the two into one file. */
+    val audioSource: StreamSource? = null,
     /** Used instead when the TV can't play this one. */
     val fallback: MediaRequest? = null,
 )
@@ -149,6 +151,17 @@ class PlaybackController(private val now: () -> Long = { System.nanoTime() / 1_0
     /** Remembers why the proxy failed; the TV itself only sees a generic playback error. */
     fun onProxyError(mediaId: Long, message: String) = synchronized(lock) {
         if (_state.value.media?.id == mediaId) proxyError = message
+    }
+
+    /** The TV page waits until a merged stream is ready; [error] is set if that failed. */
+    fun onPrepared(mediaId: Long, error: String?) = change { s ->
+        val fallback = s.media?.request?.fallback
+        when {
+            s.media?.id != mediaId || s.error != null -> s
+            error == null -> s.copy() // a new revision makes the TV look again
+            fallback != null -> s.withMedia(fallback, s.position, "$error. Using ${fallback.qualityLabel}")
+            else -> s.copy(error = error, buffering = false)
+        }
     }
 
     fun onReport(r: TvReport) = synchronized(lock) {

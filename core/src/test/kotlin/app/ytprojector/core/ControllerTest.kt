@@ -63,3 +63,22 @@ class ControllerTest {
         assertEquals(17.0, s.position)
     }
 }
+
+class PrepareTest {
+    private val c = PlaybackController()
+    private val s get() = c.state.value
+    private val file = MediaRequest("T", null, 100.0, false, "360p", StreamKind.MP4, "video/mp4", StreamSource("u"))
+
+    @Test fun announcesReadinessAndFallsBackOnFailure() {
+        c.load(file.copy(audioSource = StreamSource("a"), qualityLabel = "1080p", fallback = file))
+        val (rev, id) = s.rev to s.media!!.id
+        c.onPrepared(id, null)
+        assertTrue(s.rev > rev); assertEquals(id, s.media!!.id)
+        c.onPrepared(id, "broken")
+        assertEquals("360p", s.media!!.request.qualityLabel)
+        c.onPrepared(id, "late") // about media that is gone
+        assertNull(s.error)
+        c.onPrepared(s.media!!.id, "no")
+        assertEquals("no", s.error)
+    }
+}

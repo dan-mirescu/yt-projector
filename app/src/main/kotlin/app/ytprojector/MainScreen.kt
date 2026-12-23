@@ -250,7 +250,7 @@ private fun NowPlaying(state: PlayerState, controller: PlaybackController) {
                             state.notice != null && state.position < 30 -> state.notice!!
                             state.ended -> "Finished"
                             !state.playing -> "Paused"
-                            state.buffering -> "Buffering…"
+                            state.buffering -> if (request.audioSource != null && state.position < 1) "Preparing…" else "Buffering…"
                             else -> request.qualityLabel
                         },
                         maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,

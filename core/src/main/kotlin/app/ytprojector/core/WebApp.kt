@@ -7,11 +7,14 @@ import kotlinx.serialization.json.putJsonObject
 
 /** Routes: the TV page, its API, and the media it plays. */
 class WebApp(private val controller: PlaybackController) {
-    private val proxy = StreamProxy(controller::onProxyError)
+    private val proxy = StreamProxy(controller::onProxyError, controller::onPrepared)
     private val server = HttpServer(::handle)
 
     fun start(ports: Iterable<Int>): Int = server.start(ports)
-    fun stop() = server.stop()
+    fun stop() {
+        server.stop()
+        proxy.releaseMerge()
+    }
 
     private fun handle(req: HttpRequest, res: HttpResponse) {
         val isPost = req.method == "POST"
@@ -100,11 +103,13 @@ class WebApp(private val controller: PlaybackController) {
     private fun toJson(s: PlayerState): String = buildJsonObject {
         put("rev", s.rev)
         val media = s.media
+        if (media?.request?.audioSource == null) proxy.releaseMerge()
         if (media == null) put("media", JsonNull) else putJsonObject("media") {
             put("id", media.id)
             put("title", media.request.title)
             put("live", media.request.isLive)
-            put("url", "/media/${media.id}/" + if (media.request.kind == StreamKind.HLS) "index.m3u8" else "video")
+            // Empty while a merged stream is being prepared; the TV asks again.
+            put("url", if (!proxy.isReady(media)) "" else "/media/${media.id}/" + if (media.request.kind == StreamKind.HLS) "index.m3u8" else "video")
             put("thumb", if (media.request.thumbnailUrl != null) "/media/${media.id}/thumb.jpg" else "")
         }
         put("playing", s.playing)

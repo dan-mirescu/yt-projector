@@ -1,11 +1,11 @@
 package app.ytprojector
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.ytprojector.core.MediaRequest
 import app.ytprojector.core.StreamFormat
-import app.ytprojector.core.StreamKind
 import app.ytprojector.core.StreamSource
 import app.ytprojector.core.VideoDetails
 import app.ytprojector.core.VideoUrl
@@ -68,11 +68,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun play() {
         val video = _load.value.video ?: return
         val format = _load.value.format ?: return
-        val fallback = video.bestMp4().takeIf { format.kind == StreamKind.HLS }
-        controller.load(request(video, format, fallback?.let { request(video, it, null) }))
+        val links = LinkRefresher(video.pageUrl)
+        val fallback = video.fallbacksFor(format).foldRight(null as MediaRequest?) { f, next -> request(video, f, links, next) }
+        controller.load(request(video, format, links, fallback))
     }
 
-    private fun request(video: VideoDetails, format: StreamFormat, fallback: MediaRequest?) = MediaRequest(
+    private fun request(video: VideoDetails, format: StreamFormat, links: LinkRefresher, fallback: MediaRequest?) = MediaRequest(
         title = video.title,
         thumbnailUrl = video.thumbnailUrl,
         durationSec = video.durationSec,
@@ -80,12 +81,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         qualityLabel = format.label,
         kind = format.kind,
         mime = format.mime,
-        source = StreamSource(format.url, format.headers) {
-            // YouTube links expire after a few hours. Called on a server thread, so blocking is fine.
-            runBlocking { ytDlp.extract(video.pageUrl) }.video.formats.firstOrNull { it.id == format.id }?.let { it.url to it.headers }
+        source = StreamSource(format.url, format.headers) { links.fresh(format.id)?.let { it.url to it.headers } },
+        audioSource = format.audio?.let { audio ->
+            StreamSource(audio.url, audio.headers) { links.fresh(format.id)?.audio?.let { it.url to it.headers } }
         },
         fallback = fallback,
     )
+
+    /** YouTube links expire after a few hours. Picture and sound expire together, so one lookup serves both. */
+    private inner class LinkRefresher(private val pageUrl: String) {
+        private var formats: List<StreamFormat> = emptyList()
+        private var time = 0L
+
+        @Synchronized // called on server threads, so blocking is fine
+        fun fresh(id: String): StreamFormat? {
+            if (time == 0L || SystemClock.elapsedRealtime() - time > 60_000) {
+                formats = runBlocking { ytDlp.extract(pageUrl) }.video.formats
+                time = SystemClock.elapsedRealtime()
+            }
+            return formats.firstOrNull { it.id == id }
+        }
+    }
 
     fun updateYtDlp() {
         app.scope.launch { runCatching { ytDlp.update() } }

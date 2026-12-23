@@ -19,9 +19,10 @@ browser that can play HTML5 video.
 YouTube changes often, and yt-dlp keeps up with it. The app checks for a new yt-dlp once a day; the **yt-dlp** button
 (top right) updates immediately, switches to nightly builds, and edits which YouTube clients yt-dlp imitates.
 
-v0.1 only uses streams that contain both video and audio. YouTube is phasing those out: the 360p MP4 (format 18) is going
-away, leaving mainly HLS streams for videos that allow embedding. The TV's idle page shows whether its browser reports HLS
-support.
+YouTube offers most qualities only as separate picture and sound. The phone combines them (H.264 up to 1080p with AAC)
+into an ordinary MP4 that the TV can play and seek; nothing is re-encoded. Preparing it takes a few seconds, longer for
+videos of several hours. If the TV can't play the chosen quality, the app steps down to 720p and then to a ready-made
+file. HLS streams are listed too when YouTube has them.
 
 ## How it works
 
@@ -32,6 +33,9 @@ support.
 
 - **The phone relays the video.** Stream URLs are tied to the phone's address and need modern TLS, which old TVs lack.
   The relay resumes broken connections and renews expired URLs.
+- **Merging is a layout trick.** The phone reads the index of every fragment of both files, writes a classic MP4 header for
+  them, and maps each byte range the TV requests to the right fragments (`MergedStream.kt`, `Mp4.kt`). No ffmpeg, no
+  temporary files.
 - **The phone holds the desired state** (which video, playing or paused, last seek). The TV page posts its status every
   second and gets that state back, so it recovers by itself from reloads and lost messages. Browsers with server-sent
   events get changes instantly; the rest within a second.
@@ -44,6 +48,7 @@ The page has no password: anyone on your network can open it and control playbac
 ```sh
 ./gradlew -p core test                                  # no Android SDK needed
 ./gradlew -p core devServer -Pmedia=http://host/a.mp4 --console=plain -q   # TV page without a phone; type "load 0"
+                                                        # use video_url+audio_url to test merging
 ./gradlew :app:assembleRelease                          # needs the Android SDK
 ```
 

@@ -21,7 +21,7 @@ class ParserTest {
         assertEquals("360p · MP4 · 4 MB", d.formats[1].label)
         assertEquals("UA", d.formats[1].headers["User-Agent"])
         assertNull(d.likeCount)
-        assertEquals(true, d.hasSeparateStreams)
+        assertEquals(true, d.hasOtherStreams)
         assertEquals("https://i.ytimg.com/vi/abc/hqdefault.jpg", d.thumbnailUrl)
     }
 
@@ -30,6 +30,26 @@ class ParserTest {
         assertEquals("96", d.bestFormat(true)?.id)
         assertEquals("96", d.bestFormat(null)?.id)
         assertEquals("18", d.bestFormat(false)?.id)
+    }
+
+    @Test fun mergesH264WithOriginalAacSound() {
+        fun f(id: String, v: String, a: String, h: Int?, tbr: Int, ext: String, more: String = "") =
+            """{"format_id":"$id","url":"u$id","protocol":"https","ext":"$ext","vcodec":"$v","acodec":"$a","height":$h,"fps":30,"tbr":$tbr,"filesize":1000000$more}"""
+        val d = YtDlpParser.parse("""{"id":"r","title":"r","formats":[""" + listOf(
+            f("139", "none", "mp4a.40.5", null, 48, "m4a", ""","language_preference":10"""),
+            f("140", "none", "mp4a.40.2", null, 129, "m4a", ""","language_preference":10"""),
+            f("140-drc", "none", "mp4a.40.2", null, 130, "m4a", ""","language_preference":10"""),
+            f("140-1", "none", "mp4a.40.2", null, 131, "m4a", ""","language_preference":-1"""),
+            f("251", "none", "opus", null, 140, "webm"),
+            f("18", "avc1", "mp4a", 360, 300, "mp4"), f("134", "avc1", "none", 360, 300, "mp4"),
+            f("136", "avc1", "none", 720, 900, "mp4"), f("137", "avc1", "none", 1080, 3000, "mp4"),
+            f("248", "vp9", "none", 1080, 2500, "webm"), f("399", "av01", "none", 1080, 2000, "mp4"),
+        ).joinToString(",") + "]}")
+        assertEquals(listOf("137+140", "136+140", "18"), d.formats.map { it.id })
+        assertEquals("u140", d.formats[0].audio?.url)
+        assertEquals("1080p · MP4 · 2 MB", d.formats[0].label)
+        assertEquals(listOf("136+140", "18"), d.fallbacksFor(d.formats[0]).map { it.id })
+        assertEquals(emptyList(), d.fallbacksFor(d.formats[2]))
     }
 
     @Test fun acceptsDirectVideoLinks() {

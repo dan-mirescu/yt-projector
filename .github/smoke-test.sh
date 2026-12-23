@@ -63,14 +63,21 @@ echo "YouTube result:"; texts
 for _ in 1 2 3; do ui | grep -q "Play on TV" && break; adb shell input swipe 540 1200 540 800 200; done
 if tap "Play on TV"; then
   sync() { curl -sSf -X POST -d "client=smoke&hls=1" http://127.0.0.1:8080/api/sync; }
-  sleep 1; sync; echo
-  URL=$(sync | python3 -c 'import json,sys; print(json.load(sys.stdin)["media"]["url"])')
+  # Merging picture and sound takes a moment; until then the TV gets an empty url.
+  begin=$SECONDS; URL=""
+  while [ -z "$URL" ] && [ $((SECONDS - begin)) -lt 60 ]; do
+    sleep 1; STATE=$(sync)
+    URL=$(python3 -c 'import json,sys; print((json.load(sys.stdin)["media"] or {}).get("url",""))' <<<"$STATE")
+  done
+  echo "Ready after $((SECONDS - begin))s: $STATE"
+  shot youtubeplaying
   if [[ "$URL" == *.m3u8 ]]; then
-    curl -sS -o playlist "http://127.0.0.1:8080$URL"; head -12 playlist
-    URL="${URL%/*}/$(grep -v '^#' playlist | head -1)"
+    curl -sS "http://127.0.0.1:8080$URL" | head -12
+  else
+    curl -sS -m 120 -o part -w 'Media: HTTP %{http_code}, %{size_download} bytes in %{time_total}s\n' "http://127.0.0.1:8080$URL"
+    curl -sS -r 20000000-20000999 -o /dev/null -w 'Seek: HTTP %{http_code}, %{size_download} bytes in %{time_total}s\n' "http://127.0.0.1:8080$URL"
+    ffprobe -v error -show_entries stream=codec_name,profile,level,width,height,start_time,duration,nb_frames -of compact part
+    ffmpeg -v error -i part -f null - && echo "Decoded without errors"
   fi
-  curl -sS -r 0-3000000 -o part -w 'Media: HTTP %{http_code}, %{size_download} bytes in %{time_total}s\n' "http://127.0.0.1:8080$URL"
-  file part
-  sleep 2; shot youtubeplaying
 fi
 finish 0

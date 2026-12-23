@@ -1,5 +1,6 @@
 package app.ytprojector.core
 
+import okhttp3.ConnectionPool
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -7,17 +8,25 @@ import okhttp3.Response
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.URI
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
  * Relays media through the phone. TVs can't fetch it themselves: the URLs are tied to the phone's IP
  * address and need modern TLS, which old TVs lack.
  */
-class StreamProxy(private val onError: (mediaId: Long, message: String) -> Unit) {
+class StreamProxy(
+    private val onError: (mediaId: Long, message: String) -> Unit,
+    /** A merged stream became playable, or could not be prepared. */
+    private val onPrepared: (mediaId: Long, error: String?) -> Unit,
+) {
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(MERGE_THREADS, 1, TimeUnit.MINUTES))
         // yt-dlp runs with --force-ipv4; stream URLs only work from the address that requested them.
         .dns(object : Dns {
             override fun lookup(hostname: String) = Dns.SYSTEM.lookup(hostname).sortedBy { it !is Inet4Address }
@@ -29,7 +38,104 @@ class StreamProxy(private val onError: (mediaId: Long, message: String) -> Unit)
     @Volatile private var hls = HlsIndex(-1)
     @Volatile private var thumb: Pair<String, ByteArray>? = null
 
+    private class Merge(val mediaId: Long, val pool: ExecutorService) {
+        val stream = CompletableFuture<MergedStream>()
+    }
+
+    private var merge: Merge? = null
+
+    /**
+     * Whether the TV may load this media yet. Merging needs a few seconds to read the indexes of both files;
+     * asking starts that work, and the TV shows "Loading" meanwhile instead of risking its own timeout.
+     */
+    fun isReady(media: Media): Boolean {
+        if (media.request.audioSource == null) return true
+        val stream = mergeFor(media)?.stream ?: return false
+        return stream.isDone && !stream.isCompletedExceptionally
+    }
+
+    @Synchronized
+    private fun mergeFor(media: Media): Merge? {
+        merge?.let {
+            if (it.mediaId == media.id) return it
+            if (it.mediaId > media.id) return null // a late request about a previous video; ids only grow
+        }
+        releaseMerge()
+        val pool = Executors.newFixedThreadPool(MERGE_THREADS) { r -> Thread(r, "merge").apply { isDaemon = true } }
+        return Merge(media.id, pool).also { m ->
+            merge = m
+            Thread({
+                try {
+                    m.stream.complete(MergedStream.open(listOf(media.request.source, media.request.audioSource!!), ::fetchRange, pool))
+                    onPrepared(media.id, null)
+                } catch (e: Exception) {
+                    m.stream.completeExceptionally(e)
+                    if (!pool.isShutdown) onPrepared(media.id, "Could not combine picture and sound: ${e.message}")
+                }
+            }, "merge-open").apply { isDaemon = true }.start()
+        }
+    }
+
+    /** Frees the fragments held in memory and stops pending downloads. */
+    @Synchronized
+    fun releaseMerge() {
+        merge?.pool?.shutdownNow()
+        merge = null
+    }
+
+    private fun merged(media: Media, req: HttpRequest, res: HttpResponse) {
+        val stream = try {
+            mergeFor(media)!!.stream.get(60, TimeUnit.SECONDS)
+        } catch (_: Exception) {
+            return res.text(502, "Upstream error")
+        }
+        val size = stream.size
+        val range = ByteRange.parse(req.headers["range"])
+        val first = if (range == null) 0 else range.first ?: maxOf(0, size - range.last!!)
+        val last = if (range?.first == null) size - 1 else minOf(range.last ?: Long.MAX_VALUE, size - 1)
+        if (first >= size || first > last) {
+            return res.send(416, "text/plain", ByteArray(0), mapOf("Content-Range" to "bytes */$size"))
+        }
+        try {
+            if (!res.isHead) stream.prepare(first)
+        } catch (e: IOException) {
+            onError(media.id, "Could not load the stream: ${e.message}")
+            return res.text(502, "Upstream error")
+        }
+        val headers = mutableMapOf("Accept-Ranges" to "bytes")
+        if (range != null) headers["Content-Range"] = "bytes $first-$last/$size"
+        val out = res.start(if (range != null) 206 else 200, media.request.mime, last - first + 1, headers)
+        if (!res.isHead) stream.write(out, first, last)
+    }
+
+    private fun fetchRange(source: StreamSource, first: Long, last: Long): ByteArray {
+        var attempt = 0
+        while (true) {
+            val url = source.url
+            val failure = try {
+                open(url, source.headers, "bytes=$first-$last").use {
+                    if (it.code == 206) return it.body!!.bytes()
+                    if (it.code in EXPIRED && !source.refreshFrom(url)) throw Refused("HTTP ${it.code}")
+                    IOException("HTTP ${it.code}")
+                }
+            } catch (e: Refused) {
+                throw e
+            } catch (e: IOException) {
+                e
+            }
+            if (Thread.currentThread().isInterrupted || ++attempt >= 4) throw failure
+            try {
+                Thread.sleep(300L * attempt)
+            } catch (_: InterruptedException) {
+                throw failure
+            }
+        }
+    }
+
+    private class Refused(message: String) : IOException(message)
+
     fun file(media: Media, req: HttpRequest, res: HttpResponse) {
+        if (media.request.audioSource != null) return merged(media, req, res)
         val source = media.request.source
         relay(media, req, res, media.request.mime) { failed ->
             if (failed == null || source.refreshFrom(failed)) source.url else null
@@ -202,6 +308,7 @@ class StreamProxy(private val onError: (mediaId: Long, message: String) -> Unit)
         val URI_ATTRIBUTE = Regex("URI=\"([^\"]+)\"")
         val CONTENT_RANGE = Regex("""bytes (\d+)-(\d+)/(\d+|\*)""")
         const val MAX_SEGMENTS = 50_000
+        const val MERGE_THREADS = 12
     }
 }
 

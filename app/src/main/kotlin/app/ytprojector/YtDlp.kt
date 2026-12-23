@@ -80,7 +80,7 @@ class YtDlp(private val context: Context) {
         }
         // With --ignore-no-formats-error the reason (private, sign-in needed, …) arrives as a warning.
         val reason = log.lines()
-            .filter { it.startsWith("WARNING:") && "No video formats found" !in it && "Requested format is not available" !in it }
+            .filter { it.startsWith("WARNING:") && "No video formats found" !in it && "Requested format is not available" !in it && "ffmpeg" !in it }
             .map { it.removePrefix("WARNING:").trim() }
             .let { all -> all.lastOrNull { "Sign in" in it } ?: all.lastOrNull() }
         return "No playable stream found. " + (reason ?: "Updating yt-dlp or changing the YouTube clients (yt-dlp button, top right) may help.")

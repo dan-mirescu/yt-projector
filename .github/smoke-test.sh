@@ -76,9 +76,9 @@ tap 'Playlist \(2\)' || finish 1
 sleep 5 # let the "Added" message go
 shot playlist
 expect "both videos are listed" "rabbit320 sintel-short " order
-HANDLE=$(ui | grep -oE 'content-desc="Remove from playlist"[^>]*bounds="[^"]*"' | grep -oE '\[[0-9,]+\]\[[0-9,]+\]' | tr -c '0-9\n' ' ' | awk '{print $4 + 60, int(($2 + $5) / 2)}')
+HANDLE=$(ui | grep -oE 'content-desc="Remove from playlist"[^>]*bounds="[^"]*"' | grep -oE '\[[0-9,]+\]\[[0-9,]+\]' | tr -c '0-9\n' ' ' | awk '{print $3 + 60, int(($2 + $4) / 2)}')
 read -r X1 Y1 X2 Y2 <<<"$(echo $HANDLE)"
-adb shell input draganddrop "$X2" "$Y2" "$X1" "$((Y1 - 40))" 1500
+echo "Dragging from $X2,$Y2 to $X1,$Y1"; adb shell input draganddrop "$X2" "$Y2" "$X1" "$((Y1 - 40))" 1500
 expect "dragging reorders" "sintel-short rabbit320 " order
 tap "sintel-short"
 expect "tapping plays" "sintel-short" playing

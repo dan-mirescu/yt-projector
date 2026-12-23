@@ -51,10 +51,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _load.update { LoadState(url = url, loading = true) }
         loadJob = viewModelScope.launch {
             try {
-                val video = ytDlp.extract(url)
+                val result = ytDlp.extract(url)
+                val video = result.video
                 val format = video.bestFormat(controller.state.value.tvSupportsHls)
-                val error = if (format == null) NO_STREAMS else null
-                _load.update { it.copy(loading = false, video = video, format = format, error = error) }
+                _load.update { it.copy(loading = false, video = video, format = format, error = result.problem) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -82,17 +82,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         mime = format.mime,
         source = StreamSource(format.url, format.headers) {
             // YouTube links expire after a few hours. Called on a server thread, so blocking is fine.
-            runBlocking { ytDlp.extract(video.pageUrl) }.formats.firstOrNull { it.id == format.id }?.let { it.url to it.headers }
+            runBlocking { ytDlp.extract(video.pageUrl) }.video.formats.firstOrNull { it.id == format.id }?.let { it.url to it.headers }
         },
         fallback = fallback,
     )
 
     fun updateYtDlp() {
         app.scope.launch { runCatching { ytDlp.update() } }
-    }
-
-    private companion object {
-        const val NO_STREAMS = "YouTube offered no stream with both video and audio for this video. " +
-            "Updating yt-dlp or changing the YouTube clients (yt-dlp button, top right) may help."
     }
 }

@@ -21,6 +21,7 @@ class ParserTest {
         assertEquals("360p · MP4 · 4 MB", d.formats[1].label)
         assertEquals("UA", d.formats[1].headers["User-Agent"])
         assertNull(d.likeCount)
+        assertEquals(true, d.hasSeparateStreams)
         assertEquals("https://i.ytimg.com/vi/abc/hqdefault.jpg", d.thumbnailUrl)
     }
 

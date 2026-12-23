@@ -55,6 +55,8 @@ data class VideoDetails(
     val isLive: Boolean,
     /** Best quality first. */
     val formats: List<StreamFormat>,
+    /** Video-only or audio-only streams exist, which this version can't use. */
+    val hasSeparateStreams: Boolean = false,
 ) {
     /** Best stream the TV can play. An unknown TV ([tvSupportsHls] null) is given the benefit of the doubt. */
     fun bestFormat(tvSupportsHls: Boolean?): StreamFormat? =
@@ -101,6 +103,9 @@ object YtDlpParser {
                 "https://i.ytimg.com/vi/$id/hqdefault.jpg" else root.str("thumbnail"),
             isLive = root.bool("is_live") ?: false,
             formats = formats,
+            hasSeparateStreams = (root["formats"] as? JsonArray).orEmpty().any { f ->
+                f is JsonObject && (f.str("vcodec") == "none") != (f.str("acodec") == "none")
+            },
         )
     }
 

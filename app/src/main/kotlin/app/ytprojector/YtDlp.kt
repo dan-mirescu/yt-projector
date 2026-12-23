@@ -20,6 +20,8 @@ import java.util.concurrent.TimeUnit
 
 data class YtDlpStatus(val version: String? = null, val busy: String? = null, val message: String? = null)
 
+class Extraction(val video: VideoDetails, /** Set when there is nothing to play. */ val problem: String?)
+
 /**
  * Runs the yt-dlp package. The APK only carries a starting version; updates are downloaded from yt-dlp's
  * GitHub releases into the app's private storage.
@@ -53,13 +55,12 @@ class YtDlp(private val context: Context) {
         updateLocked()
     }
 
-    suspend fun extract(url: String): VideoDetails = exclusive {
+    suspend fun extract(url: String): Extraction = exclusive {
         initialize()
         val request = YoutubeDLRequest(url).apply {
             addOption("--dump-single-json")
             addOption("--no-playlist")
             addOption("--playlist-items", "1")
-            addOption("--no-warnings")
             addOption("--ignore-no-formats-error") // still show title etc. when nothing is playable
             addOption("--force-ipv4") // must match StreamProxy
             addOption("--socket-timeout", "20")
@@ -67,7 +68,20 @@ class YtDlp(private val context: Context) {
             addOption("--cache-dir", File(context.cacheDir, "yt-dlp").absolutePath)
             addOption("--extractor-args", "youtube:player_client=$playerClients")
         }
-        YtDlpParser.parse(YoutubeDL.getInstance().execute(request, null, null).out)
+        val response = YoutubeDL.getInstance().execute(request, null, null)
+        if (response.err.isNotBlank()) Log.i("YtDlp", response.err)
+        val video = YtDlpParser.parse(response.out)
+        Extraction(video, if (video.formats.isEmpty()) explainNoStreams(video, response.err) else null)
+    }
+
+    private fun explainNoStreams(video: VideoDetails, log: String): String {
+        if (video.hasSeparateStreams) {
+            return "YouTube offers this video only as separate picture and sound, which this version can't combine yet."
+        }
+        // With --ignore-no-formats-error the reason (private, sign-in needed, …) arrives as a warning.
+        val warnings = log.lines().filter { it.startsWith("WARNING:") }.map { it.removePrefix("WARNING:").trim() }
+        val reason = warnings.lastOrNull { "[youtube]" in it && "Sign in" in it } ?: warnings.lastOrNull()
+        return "No playable stream found. " + (reason ?: "Updating yt-dlp or changing the YouTube clients (yt-dlp button, top right) may help.")
     }
 
     private suspend fun <T> exclusive(block: () -> T): T =

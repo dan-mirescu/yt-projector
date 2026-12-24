@@ -8,6 +8,7 @@ import app.ytprojector.core.StreamFormat
 import app.ytprojector.core.VideoDetails
 import app.ytprojector.core.VideoUrl
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,6 +36,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         app.scope.launch { runCatching { ytDlp.prepare() } } // failures are shown through ytDlp.status
+        viewModelScope.launch(Dispatchers.IO) { restore() }
+    }
+
+    /** Shows the video from last time, unless something else (a shared link) got there first. */
+    private fun restore() {
+        val last = app.lastVideo.load() ?: return
+        app.loader.remember(last.extraction, last.ageMs)
+        val video = last.extraction.video
+        val format = video.formats.firstOrNull { it.id == last.formatId } ?: video.bestFormat(null)
+        _load.update {
+            if (it != LoadState()) it
+            else LoadState(url = last.url, video = video, format = format, error = last.extraction.problem)
+        }
     }
 
     fun setUrl(url: String) = _load.update { it.copy(url = url) }
@@ -53,6 +67,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val video = result.video
                 val format = video.bestFormat(controller.state.value.tvSupportsHls)
                 _load.update { it.copy(loading = false, video = video, format = format, error = result.problem) }
+                app.scope.launch(Dispatchers.IO) { app.lastVideo.save(url, result, format?.id) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -61,11 +76,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun selectFormat(format: StreamFormat) = _load.update { it.copy(format = format) }
+    fun selectFormat(format: StreamFormat) {
+        _load.update { it.copy(format = format) }
+        app.lastVideo.saveFormat(format.id)
+    }
 
     fun play() {
         val (video, format) = selected() ?: return
-        player.playNow(video.pageUrl, app.loader.request(video, format))
+        player.playNow(video.pageUrl, video.title, video.thumbnailUrl) {
+            // The links on screen may be from yesterday.
+            val result = app.loader.fresh(video.pageUrl)
+            val current = result.video.formats.firstOrNull { it.id == format.id }
+                ?: result.video.formatFor(format.height, controller.state.value.tvSupportsHls)
+            checkNotNull(current) { result.problem ?: "No playable stream found" }
+            app.loader.request(result.video, current)
+        }
     }
 
     fun enqueue() {

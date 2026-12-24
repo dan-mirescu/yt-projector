@@ -20,23 +20,28 @@ class VideoLoader(private val ytDlp: YtDlp, private val controller: PlaybackCont
     }
 
     /** Always asks YouTube. */
-    suspend fun load(url: String): Extraction {
-        val result = ytDlp.extract(url)
-        val entry = Entry(result, SystemClock.elapsedRealtime())
-        if (result.problem == null) synchronized(recent) { recent[result.video.pageUrl] = entry }
-        return result
+    suspend fun load(url: String): Extraction = ytDlp.extract(url).also { remember(it, ageMs = 0) }
+
+    fun remember(result: Extraction, ageMs: Long) {
+        if (result.problem != null || ageMs !in 0..LINK_LIFETIME_MS) return
+        synchronized(recent) { recent[result.video.pageUrl] = Entry(result, SystemClock.elapsedRealtime() - ageMs) }
     }
 
-    override suspend fun resolve(item: PlaylistItem): MediaRequest {
-        val known = synchronized(recent) { recent[item.pageUrl] }
-            ?.takeIf { SystemClock.elapsedRealtime() - it.time < LINK_LIFETIME_MS }?.result
-        val result = known ?: try {
-            load(item.pageUrl)
+    /** A result whose links still work, from memory if possible. */
+    suspend fun fresh(pageUrl: String): Extraction {
+        synchronized(recent) { recent[pageUrl] }
+            ?.takeIf { SystemClock.elapsedRealtime() - it.time < LINK_LIFETIME_MS }?.let { return it.result }
+        return try {
+            load(pageUrl)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             throw IllegalStateException(YtDlp.describe(e), e)
         }
+    }
+
+    override suspend fun resolve(item: PlaylistItem): MediaRequest {
+        val result = fresh(item.pageUrl)
         val format = result.video.formatFor(item.maxHeight, controller.state.value.tvSupportsHls)
         checkNotNull(format) { result.problem ?: "No playable stream found" }
         return request(result.video, format)

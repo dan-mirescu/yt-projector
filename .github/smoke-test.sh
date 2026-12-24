@@ -92,8 +92,26 @@ MEDIA=$(sync "" | python3 -c 'import json,sys; s=json.load(sys.stdin); print("me
 sync "$MEDIA&pos=52&dur=52&ended=1" >/dev/null
 expect "moves on when a video ends" "rabbit320" playing
 shot playlistplaying
-adb shell am force-stop app.ytprojector; sleep 1
-adb shell am start -W -n app.ytprojector/.MainActivity >/dev/null; sleep 4
+lookups() { adb logcat -d -s YtDlp | grep -c "Looking up a video"; }
+restart_and_play() { # description, expected number of yt-dlp runs
+  adb shell am force-stop app.ytprojector; sleep 1
+  local before; before=$(lookups)
+  adb shell am start -W -n app.ytprojector/.MainActivity >/dev/null; sleep 4
+  local screen; screen=$(ui)
+  grep -q 'text="sintel-short"' <<<"$screen" || { echo "FAILED: last video not restored"; finish 1; }
+  grep -q "text=\"$CLIP2\"" <<<"$screen" || { echo "FAILED: last link not restored"; finish 1; }
+  shot restored
+  grep -q "Play on TV" <<<"$screen" || adb shell input swipe 540 1200 540 800 200
+  tap "Play on TV" || finish 1
+  expect "$1" "sintel-short" playing
+  local runs=$(($(lookups) - before))
+  [ "$runs" = "$2" ] || { echo "FAILED $1: yt-dlp ran $runs times instead of $2"; finish 1; }
+}
+restart_and_play "restored video plays with its saved links" 0
+adb shell settings put global auto_time 0
+adb shell su 0 date "@$(($(adb shell date +%s | tr -d '\r') + 4 * 3600))"
+restart_and_play "after 4 hours, new links are looked up" 1
+tap "Stop"
 tap 'Playlist \(2\)' || { echo "FAILED: playlist not kept"; finish 1; }
 expect "order survives a restart" "sintel-short rabbit320 " order
 tap "Clear all"; sleep 1

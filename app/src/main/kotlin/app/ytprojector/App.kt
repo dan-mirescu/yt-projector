@@ -21,6 +21,8 @@ class App : Application() {
     val serverStatus = MutableStateFlow<ServerStatus>(ServerStatus.Starting)
     lateinit var ytDlp: YtDlp
         private set
+    lateinit var lastVideo: LastVideoStore
+        private set
     lateinit var loader: VideoLoader
         private set
     lateinit var player: PlaylistPlayer
@@ -30,6 +32,7 @@ class App : Application() {
         super.onCreate()
         ytDlp = YtDlp(this)
         loader = VideoLoader(ytDlp, controller)
+        lastVideo = LastVideoStore(this)
         val store = PlaylistStore(this)
         player = PlaylistPlayer(controller, scope, loader, store.load())
         scope.launch(Dispatchers.IO) {

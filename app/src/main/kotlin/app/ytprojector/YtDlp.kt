@@ -20,7 +20,13 @@ import java.util.concurrent.TimeUnit
 
 data class YtDlpStatus(val version: String? = null, val busy: String? = null, val message: String? = null)
 
-class Extraction(val video: VideoDetails, /** Set when there is nothing to play. */ val problem: String?)
+class Extraction(
+    val video: VideoDetails,
+    /** Set when there is nothing to play. */
+    val problem: String?,
+    /** yt-dlp's output, from which [video] can be read again. */
+    val json: String,
+)
 
 /**
  * Runs the yt-dlp package. The APK only carries a starting version; updates are downloaded from yt-dlp's
@@ -57,6 +63,7 @@ class YtDlp(private val context: Context) {
 
     suspend fun extract(url: String): Extraction = exclusive {
         initialize()
+        Log.i("YtDlp", "Looking up a video")
         val request = YoutubeDLRequest(url).apply {
             addOption("--dump-single-json")
             addOption("--no-playlist")
@@ -71,7 +78,7 @@ class YtDlp(private val context: Context) {
         val response = YoutubeDL.getInstance().execute(request, null, null)
         if (response.err.isNotBlank()) Log.i("YtDlp", response.err)
         val video = YtDlpParser.parse(response.out)
-        Extraction(video, if (video.formats.isEmpty()) explainNoStreams(video, response.err) else null)
+        Extraction(video, if (video.formats.isEmpty()) explainNoStreams(video, response.err) else null, response.out)
     }
 
     private fun explainNoStreams(video: VideoDetails, log: String): String {

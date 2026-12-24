@@ -34,6 +34,7 @@ class PlaylistPlayer(
     val state: StateFlow<PlaylistState> = _state.asStateFlow()
 
     private var lookup: Job? = null
+    private var retry: () -> Unit = {}
     private var endedMediaId: Long? = null
     private var prefetchedId: String? = null
 
@@ -107,12 +108,13 @@ class PlaylistPlayer(
 
     /** Plays a video right away without changing the list. If it is in the list, the list goes on from there. */
     @Synchronized
-    fun playNow(pageUrl: String, request: MediaRequest) {
-        lookup?.cancel()
+    fun playNow(pageUrl: String, title: String, thumbnailUrl: String?, find: suspend () -> MediaRequest) {
         val playlist = _state.value.playlist
         val item = playlist.current?.takeIf { it.pageUrl == pageUrl } ?: playlist.items.firstOrNull { it.pageUrl == pageUrl }
+        lookup?.cancel()
         update(if (item != null) playlist.copy(currentId = item.id) else playlist, item?.id)
-        controller.load(request)
+        retry = { playNow(pageUrl, title, thumbnailUrl, find) }
+        lookUp(Pending(title, thumbnailUrl), find, controller::failPending)
     }
 
     /** The play/pause button. With nothing on, it starts the playlist where it was left. */
@@ -121,7 +123,7 @@ class PlaylistPlayer(
         val player = controller.state.value
         when {
             player.media != null -> controller.toggle()
-            player.pending != null && player.error == null -> {} // already on its way
+            player.pending != null -> if (player.error != null) retry() // otherwise it is already on its way
             else -> _state.value.playlist.let { it.current ?: it.next }?.let { start(it, automatic = false) }
         }
     }
@@ -129,16 +131,25 @@ class PlaylistPlayer(
     private fun start(item: PlaylistItem, automatic: Boolean, failures: Int = 0) {
         lookup?.cancel()
         update(_state.value.playlist.copy(currentId = item.id), item.id)
-        val pending = Pending(item.title, item.thumbnailUrl)
+        retry = { start(item, automatic = false) }
+        val find = suspend {
+            if (!automatic) delay(SKIP_DELAY_MS) // pressing "next" several times should look up only the last
+            resolver.resolve(item)
+        }
+        lookUp(Pending(item.title, item.thumbnailUrl), find) { pending, message ->
+            onLookupFailed(item, pending, automatic, failures + 1, message)
+        }
+    }
+
+    private fun lookUp(pending: Pending, find: suspend () -> MediaRequest, onFailure: (Pending, String) -> Unit) {
         controller.announce(pending)
         lookup = scope.launch {
             try {
-                if (!automatic) delay(SKIP_DELAY_MS) // pressing "next" several times should look up only the last
-                controller.loadPending(pending, resolver.resolve(item))
+                controller.loadPending(pending, find())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                onLookupFailed(item, pending, automatic, failures + 1, e.message ?: "This video can't be played")
+                onFailure(pending, e.message ?: "This video can't be played")
             }
         }
     }

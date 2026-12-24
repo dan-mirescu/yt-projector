@@ -15,7 +15,7 @@ browser that can play HTML5 video.
 4. Choose a quality and press **Play on TV**. If the TV asks for it, press OK on its remote once.
 5. Or press **Enqueue** to add the video to the playlist. In the **Playlist** tab, tap a video to play it, drag `=` to
    reorder, ✕ to remove. The next video starts by itself; ⏮ ⏭ in the player, or channel up/down on many TV remotes, skip.
-   "Play on TV" doesn't change the playlist: it continues after that video. The playlist is kept between app starts.
+   "Play on TV" doesn't change the playlist: it continues after that video. The playlist and the last loaded video are kept between app starts.
 
 The button at the right of the player panel puts the TV's browser in full screen. Browsers only allow that during a key press
 on the TV, so the TV may ask you to press OK once; after that it stays full screen from video to video.

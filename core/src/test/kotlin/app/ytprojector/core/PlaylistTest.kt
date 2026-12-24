@@ -82,11 +82,11 @@ class PlaylistPlayerTest {
     @Test fun listContinuesAfterAVideoFromOutside() = runTest {
         val p = player(list("ab"))
         p.play("a"); settle()
-        p.playNow("other", request("other")); runCurrent()
+        p.playNow("other", "Other", null) { request("other") }; runCurrent()
         assertNull(p.state.value.playingId); assertTrue(p.state.value.hasPrevious)
         report(100.0, ended = true); settle()
         assertEquals("b", onNow)
-        p.playNow("url-a", request("a again")); runCurrent()
+        p.playNow("url-a", "A", null) { request("a again") }; runCurrent()
         assertEquals("a", p.state.value.playingId)
     }
 
@@ -101,6 +101,16 @@ class PlaylistPlayerTest {
         broken = ""
         p.toggle(); settle() // retry
         assertEquals("b", onNow)
+    }
+
+    @Test fun retriesTheVideoThatFailedRatherThanTheList() = runTest {
+        val p = player(list("ab", "a"))
+        var online = false
+        p.playNow("other", "Other", null) { check(online) { "offline" }; request("other") }; settle()
+        assertEquals("offline", controller.state.value.error)
+        online = true
+        p.toggle(); settle()
+        assertEquals("other", onNow); assertNull(p.state.value.playingId)
     }
 
     @Test fun givesUpAfterSeveralFailures() = runTest {

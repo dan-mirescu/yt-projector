@@ -6,7 +6,7 @@ browser that can play HTML5 video.
 
 ## Use
 
-1. Install the APK: on GitHub open **Actions → Build APK → latest run → Artifacts** (you must be signed in) and download
+1. Install the APK: from the [latest release](https://github.com/dan-mirescu/yt-projector/releases/latest) download
    `yt-projector-arm64-v8a.apk` (nearly every phone) or `yt-projector-universal.apk`. Android will ask you to allow
    installing from this source.
 2. Start the app and open the address it shows (e.g. `http://192.168.1.20:8080`) in the TV's browser. Phone and TV must be
